@@ -1,4 +1,4 @@
-"""Join several clips (e.g. 8-second AI-generated scenes) into one test video,
+"""Join several short clips into one test video,
 normalised to the same size and frame rate.
 
     python scripts/concat_videos.py assets/scene1.mp4 assets/scene2.mp4 assets/scene3.mp4 \\
