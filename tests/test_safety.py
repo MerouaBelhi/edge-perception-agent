@@ -505,3 +505,29 @@ def test_weak_vest_in_video_never_counts_as_worn():
         p = tall(1, 60, 190)
         step(z, mon, i, [p, helmet_on(p), dict(vest_on(p), score=0.35)])
     assert mon.states[1].vest_status == "unknown" and mon.violations == []
+
+
+def _hat_on(p, tid=400):
+    x1, y1, x2, y2 = p["box"]
+    return {"track_id": tid, "cls_name": "helmet", "score": 0.9,
+            "box": [x1 + 10, y1, x2 - 10, y1 + 0.15 * (y2 - y1)]}
+
+
+def _weak_vest_run(cfg):
+    z = Zone("site", ZONE, classes={"person"}, requires={"helmet", "vest"})
+    mon = SafetyMonitor([z], cfg)
+    for i in range(40):
+        p = tall(1, 60, 190)
+        dets = [p, _hat_on(p)]
+        if i % 4 == 0:                                   # vest seen 1 frame in 4, low score
+            dets.append(dict(vest_on(p), score=0.45))
+        step(z, mon, i, dets)
+    return [v["rule"] for v in mon.violations]
+
+
+def test_weak_vest_ignored_lets_absence_win():
+    assert "vest_required" in _weak_vest_run(SafetyConfig(weak_vest_counts=False))
+
+
+def test_weak_vest_blocks_inferred_no_vest_by_default():
+    assert "vest_required" not in _weak_vest_run(SafetyConfig())

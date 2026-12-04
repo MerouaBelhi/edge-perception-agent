@@ -191,7 +191,7 @@ class HazardMonitor:
             return st.moving                           # not enough history yet
         w = max(1.0, box[2] - box[0])
         speed = np.hypot(c[0] - c0[0], c[1] - c0[1]) / w / (t - t0)
-        st.moving = speed >= self.cfg.moving_speed
+        st.moving = bool(speed >= self.cfg.moving_speed)   # numpy bool is not JSON-serialisable
         return st.moving
 
     def _step(self, table, key, bad: bool, t) -> bool:

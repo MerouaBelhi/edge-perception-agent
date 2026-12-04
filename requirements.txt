@@ -12,4 +12,5 @@ python-multipart
 pytest
 httpx
 imageio-ffmpeg
+gradio>=4.44  # web platform: python app/web_app.py
 tensorboard  # optional: scripts/training_report.py --tensorboard

@@ -34,6 +34,9 @@ def main():
                    help="early stopping after N epochs without improvement (0 = never stop early)")
     p.add_argument("--close-mosaic", type=int, default=10,
                    help="switch mosaic augmentation off for the last N epochs (0 = keep it on)")
+    p.add_argument("--scale", type=float, default=0.5,
+                   help="random zoom gain: images resized by a factor in [1 - scale, 1 + scale] "
+                        "(Ultralytics default 0.5; higher shows the model larger, close-up workers)")
     p.add_argument("--eval-only", metavar="BEST_PT",
                    help="skip training: evaluate + export an existing best.pt")
     a = p.parse_args()
@@ -49,7 +52,7 @@ def main():
         model = YOLO(a.weights)
         model.train(data=a.data, epochs=a.epochs, imgsz=a.imgsz, batch=a.batch, device=a.device,
                     workers=a.workers, project="runs", name=a.name, exist_ok=True,
-                    patience=a.patience, close_mosaic=a.close_mosaic, plots=True)
+                    patience=a.patience, close_mosaic=a.close_mosaic, scale=a.scale, plots=True)
         best = Path(model.trainer.save_dir) / "weights" / "best.pt"
     shutil.copy(best, f"models/{a.name}.pt")
 

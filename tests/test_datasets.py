@@ -89,3 +89,67 @@ def test_mask_ground_truth():
     spec2.loader.exec_module(ev)
     persons = [[0, 0, 100, 300], [200, 0, 300, 300]]
     assert ev.gt_mask([("no_mask", [30, 20, 70, 60])], persons) == ["no_mask", "unlabelled"]
+
+
+def test_reflective_merge_drops_model_errors_on_labelled_ppe():
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+    from prepare_reflective import merge, map_names
+    gt = [(1, [10, 10, 30, 25]), (3, [5, 30, 40, 70])]                   # helmet, vest (dataset)
+    pred = [(7, 0.9, [12, 12, 28, 28]),        # cloth under the hard hat -> dropped
+            (4, 0.8, [6, 31, 39, 69]),         # orange vest called no_vest -> dropped
+            (3, 0.9, [50, 30, 80, 70]),        # model's own vest -> never used
+            (0, 0.35, [0, 0, 45, 100]),        # person at 0.35 -> kept (person threshold 0.3)
+            (4, 0.7, [100, 30, 140, 70]),      # no_vest on another, unlabelled worker -> kept
+            (8, 0.4, [200, 0, 300, 100])]      # machine below 0.5 -> dropped
+    out = merge(gt, pred)
+    assert sorted(c for c, _ in out) == [0, 1, 3, 4]
+    assert [b for c, b in out if c == 4] == [[100, 30, 140, 70]]
+    assert map_names(["Safety-Helmet", "Reflective-Jacket"]) == {0: 1, 1: 3}
+
+
+def test_reflective_image_kept_only_if_every_ppe_is_on_a_person():
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+    from prepare_reflective import covered
+    gt = [(1, [10, 10, 30, 25]), (3, [100, 30, 140, 70])]
+    assert covered(gt, [[0, 0, 45, 100], [90, 0, 150, 120]])
+    assert not covered(gt, [[0, 0, 45, 100]])          # the second worker was missed
+
+
+def test_degrade_keeps_the_image_shape():
+    import numpy as np
+    from ppe_color_stats import degrade
+    img = (np.random.default_rng(0).random((60, 80, 3)) * 255).astype("uint8")
+    out = degrade(img, "jpeg:30,blur:9")
+    assert out.shape == img.shape and not np.array_equal(out, img)
+    assert degrade(img, None) is img
+
+
+def test_video_like_copies_and_data_yaml(tmp_path):
+    import subprocess
+    import sys
+    import numpy as np
+    import cv2
+    import yaml
+    src = tmp_path / "ds"
+    for split in ("train", "val"):
+        (src / "images" / split).mkdir(parents=True)
+        (src / "labels" / split).mkdir(parents=True)
+        for i in range(4):
+            cv2.imwrite(str(src / "images" / split / f"{i}.jpg"),
+                        (np.random.default_rng(i).random((64, 96, 3)) * 255).astype("uint8"))
+            (src / "labels" / split / f"{i}.txt").write_text("3 0.5 0.5 0.2 0.3\n")
+    (src / "data.yaml").write_text(f"path: {src}\ntrain: images/train\nval: images/val\n"
+                                   "test: images/val\nnames:\n  0: person\n  3: vest\n")
+    script = Path(__file__).resolve().parents[1] / "scripts" / "make_video_like.py"
+    subprocess.run([sys.executable, str(script), "--data", str(src / "data.yaml"), "--dst",
+                    str(tmp_path / "vl"), "--out-data", str(tmp_path / "out" / "data.yaml"),
+                    "--share", "1.0"], check=True, capture_output=True)
+    copies = sorted((tmp_path / "vl" / "images" / "train").glob("*.jpg"))
+    assert len(copies) == 4
+    assert (tmp_path / "vl" / "labels" / "train" / (copies[0].stem + ".txt")).read_text() == "3 0.5 0.5 0.2 0.3\n"
+    out = yaml.safe_load(open(tmp_path / "out" / "data.yaml"))
+    assert len(out["train"]) == 2 and len(out["val"]) == 1        # copies in train only

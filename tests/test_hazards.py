@@ -144,3 +144,19 @@ def test_operator_in_excavator_cab():
     op = {"cls_name": "person", "score": 0.7, "box": [500, 330, 540, 447]}
     exc = {"cls_name": "machinery", "score": 0.9, "box": [275, 98, 638, 530]}
     assert frame_hazards([op, exc], FRAME.shape)["near"] == {}
+
+
+def test_machine_moving_flag_is_a_plain_bool():
+    # np.bool_ in a track made json.dumps fail in the video pipeline (tracks.jsonl)
+    import json
+
+    import numpy as np
+
+    from epa.hazards import HazardConfig, HazardMonitor
+    from epa.pipeline import dumps
+    mon = HazardMonitor(HazardConfig())
+    for i in range(30):
+        m = {"track_id": 9, "cls_name": "machinery", "score": 0.9, "box": [100 + 10 * i, 100, 300 + 10 * i, 250]}
+        mon.update(i, i / 10, [m], None)
+    assert type(m["moving"]) is bool
+    assert json.loads(dumps({"a": np.bool_(True), "b": np.float32(0.5)})) == {"a": True, "b": 0.5}

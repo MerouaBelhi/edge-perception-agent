@@ -24,9 +24,9 @@ from fastapi.responses import RedirectResponse, Response
 from epa.detector_onnx import OnnxYoloDetector
 from epa.safety import SafetyConfig, frame_status, short_label
 
-# released safety model first (INT8, then FP32), COCO model as a fallback
+# released safety model first, then the previous release, COCO model as a fallback
 MODEL_PATH = os.getenv("EPA_MODEL") or next(
-    (m for m in ("models/site11hh_v2_int8.onnx", "models/site11hh_v2.onnx",
+    (m for m in ("models/site11hhrj2v.onnx", "models/site11hh_v2.onnx", "models/site11hh_v2_int8.onnx",
                  "models/yolov8n_int8.onnx", "models/yolov8n.onnx") if os.path.exists(m)),
     "models/yolov8n.onnx")
 

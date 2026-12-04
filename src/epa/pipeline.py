@@ -39,6 +39,17 @@ PALETTE = [(56, 56, 255), (151, 157, 255), (31, 112, 255), (29, 178, 255), (49, 
            (168, 153, 44), (255, 194, 0), (147, 69, 52), (255, 115, 100), (236, 24, 0)]
 
 
+
+def _json_default(o):
+    """numpy scalars (np.bool_, np.float32...) from the rules -> plain Python values."""
+    if hasattr(o, "item"):
+        return o.item()
+    raise TypeError(f"Object of type {type(o).__name__} is not JSON serializable")
+
+
+def dumps(obj, **kw) -> str:
+    return json.dumps(obj, default=_json_default, **kw)
+
 def color_for(track_id: int):
     return PALETTE[track_id % len(PALETTE)]
 
@@ -167,7 +178,11 @@ def run(source: str, model_path: str, zones_path: str | None, out_dir: str,
         show: bool = False, keyframe_every: float = 2.0, safety: bool = False,
         min_ppe_width: float | None = None, hazards: bool = False,
         near_factor: float = 1.0, only_moving: bool = False,
-        cone_keep_out: tuple = ("person",)) -> dict:
+        cone_keep_out: tuple = ("person",), progress=None,
+        infer_helmet: bool = False, weak_vest_counts: bool = True) -> dict:
+    """progress: optional callable(frames_done, frames_total) called every 10 frames
+    (used by the web app to show a progress bar).
+    infer_helmet: also infer "no hard hat" from the absence of a helmet box (see --helmet-inference)."""
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     kf_dir = out / "keyframes"
@@ -179,6 +194,9 @@ def run(source: str, model_path: str, zones_path: str | None, out_dir: str,
     W = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
     H = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
     src_fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
+    n_total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) or 0
+    if max_frames:
+        n_total = min(n_total, max_frames) if n_total else max_frames
 
     zones = load_zones(zones_path, W, H) if zones_path else []
     model = YOLO(model_path, task="detect")
@@ -199,7 +217,9 @@ def run(source: str, model_path: str, zones_path: str | None, out_dir: str,
         # smoothing window is a fixed duration (1.5 s) whatever the frame rate
         monitor = SafetyMonitor(zones, SafetyConfig(input_scale=imgsz / max(W, H),
                                                     window=max(5, round(1.5 * src_fps)),
-                                                    min_ppe_width=min_ppe_width),
+                                                    min_ppe_width=min_ppe_width,
+                                                    infer_from_absence=infer_helmet,
+                                                    weak_vest_counts=weak_vest_counts),
                                 evidence_dir=out / "evidence")
         if not monitor.zones:
             print('warning: no zone has "requires": ["helmet"] or ["vest"], no violation can be raised')
@@ -253,17 +273,17 @@ def run(source: str, model_path: str, zones_path: str | None, out_dir: str,
         frame_events = []
         for z in zones:
             for ev in z.update(frame_idx, t_sec, tracks):
-                events_f.write(json.dumps(ev) + "\n")
+                events_f.write(dumps(ev) + "\n")
                 frame_events.append(ev)
                 n_events += 1
         new_v = monitor.update(frame_idx, t_sec, tracks, frame) if monitor else []
         new_v += hazard_mon.update(frame_idx, t_sec, tracks, frame) if hazard_mon else []
         for v in new_v:
-            violations_f.write(json.dumps(v) + "\n")
+            violations_f.write(dumps(v) + "\n")
             frame_events.append(v)
             alert_until = t_sec + 2.0
             alert_text = alert_message(v)
-        tracks_f.write(json.dumps({
+        tracks_f.write(dumps({
             "frame": frame_idx, "t": round(t_sec, 3),
             "tracks": [{"id": tr["track_id"], "class": tr["cls_name"],
                         "score": round(tr["score"], 3),
@@ -299,6 +319,8 @@ def run(source: str, model_path: str, zones_path: str | None, out_dir: str,
             if cv2.waitKey(1) & 0xFF == ord("q"):
                 break
         frame_idx += 1
+        if progress and frame_idx % 10 == 0:
+            progress(frame_idx, n_total)
 
     cap.release()
     writer.release()
@@ -306,7 +328,7 @@ def run(source: str, model_path: str, zones_path: str | None, out_dir: str,
     tracks_f.close()
     if violations_f:
         violations_f.close()
-    (kf_dir / "index.json").write_text(json.dumps(keyframes, indent=1))
+    (kf_dir / "index.json").write_text(dumps(keyframes, indent=1))
     if show:
         cv2.destroyAllWindows()
 
@@ -333,7 +355,7 @@ def run(source: str, model_path: str, zones_path: str | None, out_dir: str,
         summary["safety"] = monitor.stats()
     if hazard_mon:
         summary["hazards"] = hazard_mon.stats()
-    (out / "summary.json").write_text(json.dumps(summary, indent=2))
+    (out / "summary.json").write_text(dumps(summary, indent=2))
     return summary
 
 
@@ -364,11 +386,21 @@ def main():
     p.add_argument("--only-moving", action="store_true", help="proximity alerts for moving machines only")
     p.add_argument("--cone-keep-out", nargs="+", default=["person"], choices=["person", "vehicle"],
                    help="who must stay out of the area marked by cones")
+    p.add_argument("--helmet-inference", action="store_true",
+                   help="also raise 'no hard hat' when no helmet box is found on a visible head. Off "
+                        "for video: on a real construction video all 15 such alerts (3 models) were "
+                        "false (worker bent over, head behind a beam, hard hat under a cable), every "
+                        "true one came from a detected bare head / cap; a video gives the detector many "
+                        "frames to see the head. Still on for single images (scripts/eval_safety.py, API)")
+    p.add_argument("--ignore-weak-vests", action="store_true",
+                   help="old behaviour: a low-score vest box is no evidence at all, so an inferred "
+                        "'no vest' can win (on a real video: 5 more alerts, all false)")
     a = p.parse_args()
     s = run(a.source, a.model, a.zones, a.out, a.conf, a.imgsz, a.classes,
             max_frames=a.max_frames, show=a.show, keyframe_every=a.keyframe_every, safety=a.safety,
             min_ppe_width=a.min_ppe_width, hazards=a.hazards, near_factor=a.near_factor,
-            only_moving=a.only_moving, cone_keep_out=tuple(a.cone_keep_out))
+            only_moving=a.only_moving, cone_keep_out=tuple(a.cone_keep_out),
+            infer_helmet=a.helmet_inference, weak_vest_counts=not a.ignore_weak_vests)
     print(json.dumps(s, indent=2))
 
 

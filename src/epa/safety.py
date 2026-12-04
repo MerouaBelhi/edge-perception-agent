@@ -88,6 +88,11 @@ class SafetyConfig:
                                         # IS worn); a detected no_vest box only needs vote_ratio
     min_vest_width: float = 0.30        # vest box >= this x person width: the vest of a worker
                                         # behind, seen through a near worker's torso, is narrower
+    weak_vest_counts: bool = True       # a weak vest box (< min_vest_conf) is kept as an observation:
+                                        # it never makes the worker OK, but it counts against an
+                                        # INFERRED "no vest" (which needs vest_absent_ratio of the window).
+                                        # Real video (site11hhrj2v): removed 5 alerts, all false (4 close-up
+                                        # orange vests seen at 0.3-0.5, 1 hi-vis jacket), no true one lost
     min_vest_conf: float = 0.6          # a vest box below this score is not trusted: the worker is
                                         # "unknown" (not OK, no alarm). Found on external images: a red
                                         # and a pink shirt taken for vests at 0.43 and 0.57 -> "OK".
@@ -484,7 +489,7 @@ class SafetyMonitor:
                 vote = torso.get(tid)
                 if vote is None and torso_clearly_visible(p, persons, others, cfg):
                     vote = INFERRED_NO_VEST
-                if vote == WEAK_VEST:
+                if vote == WEAK_VEST and not cfg.weak_vest_counts:
                     vote = None                     # an untrusted vest: no evidence either way
                 st.vest_votes.append(vote)
                 st.vest_status = p["vest"] = smooth_vest(st.vest_votes, cfg)

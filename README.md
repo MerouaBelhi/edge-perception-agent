@@ -14,47 +14,56 @@ Images: [Construction Site Safety](https://www.kaggle.com/datasets/snehilsanyal/
 | **Hazards** | Worker-machine proximity measured on the ground in person heights, operators in a cab ignored, coned-off areas from the cones' convex hull |
 | **Tracking and zones** | ByteTrack IDs, polygon zones that each list the PPE they require, one alert per incident, evidence crops, JSON logs |
 | **Evaluation** | Per-worker evaluation (not only mAP), an external dataset with a held-out part, before / after per image, a control training run |
-| **Edge deployment** | ONNX export, hand-written pre/post-processing and NMS in Python and C++, static INT8 quantization (1.9× faster, 3.3× smaller), FastAPI service in Docker without PyTorch |
+| **Edge deployment** | ONNX export, hand-written pre/post-processing and NMS in Python and C++, static INT8 quantization (1.8× faster, 3.3× smaller; measured, and not released for the current model because it adds false alarms), FastAPI service in Docker without PyTorch |
+| **Web platform** | Upload any video in the browser, get the annotated video, the violations and their evidence (Gradio) |
 | **Scene agent** | LLM with tool calling over the tracker logs + a VLM that can check a violation's evidence crop; runs locally with Ollama |
-| **Quality** | 87 unit tests (detector post-processing, rules, hazards, zones, REST API, agent, dataset scripts), GitHub Actions CI |
+| **Quality** | 98 unit tests (detector post-processing, rules, hazards, zones, REST API, agent, dataset scripts), GitHub Actions CI |
 
 ---
 
-## Results of the released model (`site11hh_v2`)
+## Results of the released model (`site11hhrj2v`)
 
-YOLOv8n at 960 px. Training data: [Construction Site Safety](https://www.kaggle.com/datasets/snehilsanyal/construction-site-safety-image-dataset-roboflow) (CC BY 4.0) + headwear and vehicle images from [Open Images V7](https://storage.googleapis.com/openimages/web/index.html) + 4.5k images of [Hard Hat Workers](https://huggingface.co/datasets/Voxel51/hard-hat-detection) (CC0); 500 more Hard Hat Workers images were set aside before training and never used.
+YOLOv8n at 960 px. Training data: [Construction Site Safety](https://www.kaggle.com/datasets/snehilsanyal/construction-site-safety-image-dataset-roboflow) (CC BY 4.0) + headwear and vehicle images from [Open Images V7](https://storage.googleapis.com/openimages/web/index.html) + 4.5k images of [Hard Hat Workers](https://huggingface.co/datasets/Voxel51/hard-hat-detection) (CC0) + [Safety Helmet and Reflective Jacket](https://www.kaggle.com/datasets/niravnaik/safety-helmet-and-reflective-jacket) (Apache 2.0), and video-like copies of these images (JPEG compression, motion blur, lower resolution; *Development history*, steps 6–8). Held out and never trained on: 500 Hard Hat Workers images, the 1,575 test images of Safety Helmet and Reflective Jacket, and the real construction video below.
+
+### On real construction video
+
+A 105-second test video joined from eight real construction clips ([Pexels](https://www.pexels.com/license/), used for evaluation only, not trained on and not redistributed here): workers close to the camera and far away, bent over, half hidden, in crowds, under a crane. **Every alert was checked by eye** on its evidence image:
+
+| Same video, same zones | Alerts | Correct | False | Unclear | Correct share |
+|---|---:|---:|---:|---:|---:|
+| Previous release (`site11hh_v2`, previous rules) | 69 | 40 | 27 | 2 | 58 % |
+| **`site11hhrj2v` + current rules** | **38** | **30** | **5** | **3** | **79 %** |
+
+Of the 5 false alerts, 2 are "too close to a machine" at a parked crane; on hard hat and vest alone, **3 of 36 alerts are false (27 before)**. The three left are orange vests on workers very close to the camera and partly hidden (behind a plank, inside a trench, bent over). Fewer alerts also means fewer true ones (40 → 30): some came twice for the same worker before, but the drop was not split between duplicates and lost workers, so it is reported as it is.
+
+### On still images
 
 mAP scores boxes; what matters for safety is the decision taken for each worker. `scripts/eval_safety.py` matches the system's people to the labelled ones and compares its decision with the label:
 
 | Test split (Construction Site Safety + Open Images) | Missing item caught ↑ | Missing item called "worn" ↓ | False alarms when worn ↓ | Worn item recognised ↑ |
 |---|---:|---:|---:|---:|
-| Hard hat (40 bare heads, 101 worn) | 65 % | **0 %** | 2 % | 87 % |
-| Hard hat: non-work headwear (191) | 71 % | 2 % | | |
-| Vest (87 without, 61 with) | 79 % | **0 %** | 2 % | 67 % ¹ |
-| Mask (69 without, 26 with; never inferred) | 77 % | **0 %** | 0 % | 73 % |
+| Hard hat (40 bare heads, 101 worn) | 60 % | **0 %** | 3 % | 80 % |
+| Hard hat: non-work headwear (191) | 77 % | 2 % | | |
+| Vest (87 without, 61 with) | 70 % | **0 %** | **0 %** | 66 % ¹ |
+| Mask (69 without, 26 with; never inferred) | 65 % | **0 %** | 0 % | 73 % |
 
-¹ A vest is accepted only when detected with a score ≥ 0.6; below that, the worker is *unknown* (`?`): neither accepted nor alarmed. This removed coloured shirts accepted as vests on new sites, at the cost of more `?` (87 % → 67 % of real vests recognised on single images; on video a vest needs only one confident frame). See *Development history*, step 5.
+¹ A vest is accepted only when detected with a score ≥ 0.6; below that, the worker is *unknown* (`?`): neither accepted nor alarmed (*Development history*, step 5).
 
 | **External** held-out images: new sites, cameras and people (1995 hard hats, 591 bare heads) | |
 |---|---:|
-| Bare heads caught ↑ | 70 % |
-| Bare heads called "helmet" ↓ | 3 % |
+| Bare heads caught ↑ | 69 % |
+| Bare heads called "helmet" ↓ | 4 % |
 | False alarms on hard hats ↓ | 1 % |
-| Hard hats recognised ↑ | 70 % |
+| Hard hats recognised ↑ | 68 % |
 
-Most remaining misses are **people the detector does not find at all** (tight groups, top-down views, people partly hidden or cut off), not wrong decisions: a worker who is found is rarely judged wrongly. The splits are small (40 bare heads in the test split), so one head moves a percentage by 2.5 points.
+| Vests found, by colour (1,575 held-out Safety Helmet and Reflective Jacket images, `scripts/ppe_color_stats.py`) | orange | yellow | red | white | blue |
+|---|---:|---:|---:|---:|---:|
+| Previous release (`site11hh_v2`) | 29 % | 53 % | 30 % | 34 % | 22 % |
+| **`site11hhrj2v`** | **76 %** | **88 %** | **74 %** | **76 %** | **58 %** |
 
-Detector, mAP50 per class on the test split:
+**What the new model costs.** On the original images the previous release stays better on some numbers: bare heads caught (65 % → 60 %), missing masks caught (77 % → 65 %), and on the external images more people go undetected (560 → 609). The new model was chosen for what it fixes on video and on vests, the errors seen on real sites, and the previous release stays available ([Releases](https://github.com/MerouaBelhi/edge-perception-agent/releases), v1.0). The original test split has only two orange vests, so it could not show the vest problem: the colour table and the video did.
 
-| person | helmet | no_helmet | other_headwear | vest | no_vest |
-|---:|---:|---:|---:|---:|---:|
-| 0.75 | 0.84 | 0.52 | 0.73 | 0.89 | 0.77 |
-
-| mask | no_mask | machinery | vehicle | safety_cone | **all classes** |
-|---:|---:|---:|---:|---:|---:|
-| 0.79 | 0.84 | 0.82 | 0.50 | 0.46 | **0.72** |
-
-Vehicles and cones are the weakest classes (recall 0.36 and 0.41: few examples in the data); the cone rule remembers cones for 3 s to bridge missed detections. `no_helmet` is weak too, which is why a missing hard hat is also inferred from a clearly visible head (next section).
+Most remaining misses are **people the detector does not find at all** (tight groups, top-down views, people partly hidden or cut off), not wrong decisions. The splits are small (40 bare heads in the test split), so one head moves a percentage by 2.5 points.
 
 ---
 
@@ -62,8 +71,8 @@ Vehicles and cones are the weakest classes (recall 0.36 and 0.41: few examples i
 
 1. **Detect** every frame (11 classes above).
 2. **Associate** each PPE box to one tracked person: hard hats and headwear to the **head** region, vests to the **torso**, masks to the **face**. The regions adapt to upper-body close-ups (a box less than twice as tall as it is wide). With workers close together, the nearest region wins and each box is used once. A PPE box must be wide enough for the person (`--min-ppe-width`), so the helmet of a worker standing behind is not given to the one in front.
-3. **Infer what is missing.** The `no_helmet` class is weak (mAP50 0.52), so a **missing** hard hat on a **clearly visible** head (person large enough at the detector's resolution, not cut by the image border, not hidden behind someone nearer the camera, no PPE box of any kind on the head) also counts as evidence. The same holds for vests. Masks are never inferred from absence. A worker in `other_headwear` has no hard hat, and the alert says *non-work headwear*, not *no helmet*.
-4. **Vote over time.** Per worker, a vote over the last 1.5 s gives `helmet`, `no_helmet` or `unknown` (and the same for vest and mask). A vest does not come off in 1.5 s, so "no vest" needs ≥ 90 % of the window without one. A vest box is trusted only from a score of 0.6: a weaker one makes the torso `unknown`, so a coloured shirt is never accepted as a vest, and never raises an alarm either.
+3. **Infer what is missing.** The `no_helmet` class is weak (mAP50 0.52 for the previous release), so on a **single image** a **missing** hard hat on a **clearly visible** head (person large enough at the detector's resolution, not cut by the image border, not hidden behind someone nearer the camera, no PPE box of any kind on the head) also counts as evidence. The same holds for vests. Masks are never inferred from absence. **On video, a missing hard hat is not inferred** (`--helmet-inference` turns it back on): on the real test video every inferred "no hard hat" was false (a worker bent over, a head behind a plank, a hard hat under a carried cable), while every true one came from a detected bare head or cap, and a video gives the detector many frames to see the head. A worker in `other_headwear` has no hard hat, and the alert says *non-work headwear*, not *no helmet*.
+4. **Vote over time.** Per worker, a vote over the last 1.5 s gives `helmet`, `no_helmet` or `unknown` (and the same for vest and mask). A vest does not come off in 1.5 s, so "no vest" needs ≥ 90 % of the window without one. A vest box is trusted only from a score of 0.6: a weaker one never makes the worker `OK`, so a coloured shirt is never accepted as a vest. But it does count against an inferred "no vest": a worker whose vest is seen at 0.3–0.5 in many frames ends `unknown`, not alarmed (*Development history*, step 8).
 5. **Apply the zone rule.** Each zone lists what it requires (`configs/site_safety_zones.json`: `"requires": ["helmet", "vest"]`, a paint room adds `"mask"`). A missing item inside such a zone for ≥ 1 s gives **one** violation, re-armed only when the worker leaves or the item is seen again for 2 s.
 6. **Save evidence.** The worker's crop goes to `evidence/`, and the violation records how it was decided (`detected` or `inferred_from_absence`). The agent's `inspect_violation` tool asks the vision model to check the crop.
 
@@ -78,6 +87,8 @@ Vehicles and cones are the weakest classes (recall 0.36 and 0.41: few examples i
 ---
 
 ## Evaluation on new sites
+
+*This section describes how the previous release, `site11hh_v2`, was built; the current model is fine-tuned from it.*
 
 The test split comes from the same sources as the training data. To measure generalisation, the system was run on Hard Hat Workers (~5k images, mostly Chinese construction and power sites), which no model had seen (`scripts/external_test.py`). It exposed a real weakness: **coloured hard hats (red, blue, purple, pink) were often judged `other_headwear` or `no_helmet`, giving 18 % false alarms.**
 
@@ -142,33 +153,29 @@ Per-epoch tables (box, cls and dfl losses, train and validation, and validation 
 
 ## Edge deployment: ONNX, INT8 and C++
 
-**Released model on CPU** (AMD Ryzen 9 7900X, 12 cores; 960 px input, hand-written ONNX Runtime pipeline, `scripts/latency_onnx.py`; times per image, Pre / Post = pre- and post-processing):
+**On CPU** (the shared server's CPU; 960 px input, hand-written ONNX Runtime pipeline, `scripts/latency_onnx.py`, 100 runs after 10 warm-up runs, all four models measured in the same session):
 
-| Model | Size | Pre | Inference | Post | Total | p95 | FPS |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| FP32 | 13.0 MB | 13.3 ms | 75.2 ms | 0.7 ms | 89.2 ms | 127.2 ms | 11.2 |
-| **INT8** | **3.9 MB** | 6.1 ms | **39.1 ms** | 0.7 ms | **45.9 ms** | 70.8 ms | **21.8** |
+| Model | Size | Inference | Total | p95 | FPS |
+|---|---:|---:|---:|---:|---:|
+| `site11hh_v2` FP32 | 13.0 MB | 33.8 ms | 44.7 ms | 45.5 ms | 22.4 |
+| `site11hh_v2` INT8 | 3.9 MB | 19.2 ms | 24.0 ms | 24.3 ms | 41.6 |
+| **`site11hhrj2v` FP32 (released)** | 13.0 MB | 34.0 ms | 39.4 ms | 40.0 ms | 25.4 |
+| `site11hhrj2v` INT8 (not released) | 3.9 MB | 19.0 ms | 22.4 ms | 22.9 ms | 44.6 |
 
-**INT8 is 1.9× faster and 3.3× smaller.** At 960 px the network itself is most of the time, so quantization pays off much more than in the 640 px engine benchmark below. The server is shared, which explains the wide p95 and the different pre-processing times (the same code runs in both rows).
+Both models have the same network (YOLOv8n), so the same speed: the new training costs nothing at run time. The totals differ by the pre-processing time on the shared machine, not by the model. **INT8 is 1.8× faster and 3.3× smaller.**
 
-**INT8 accuracy on the safety task** (same rules, same images, `scripts/eval_safety.py` and `scripts/external_test.py`):
+**But INT8 adds false alarms, so the current model is released in FP32 only** (test split, same rules, `scripts/eval_safety.py`):
 
-| | FP32 (13.0 MB) | INT8 (3.9 MB) |
-|---|---:|---:|
-| Test: bare heads caught ↑ | 65 % | 65 % |
-| Test: bare heads called "helmet" ↓ | 0 % | 0 % |
-| Test: false alarms on hard hats ↓ | 2 % | 3 % |
-| Test: hard hats recognised ↑ | 87 % | 81 % |
-| Test: non-work headwear caught ↑ / called "helmet" ↓ | 71 % / 2 % | 74 % / 1 % |
-| Test: missing vests caught ↑ / called "vest" ↓ | 79 % / 0 % | 74 % / 0 % |
-| Test: **false alarms on vests** ↓ | 2 % | **7 %** |
-| Test: vests recognised ↑ | 67 % | 52 % |
-| Test: missing masks caught ↑ / masks recognised ↑ | 77 % / 73 % | 71 % / 69 % |
-| External: bare heads caught ↑ / called "helmet" ↓ | 70 % / 3 % | 70 % / 4 % |
-| External: false alarms on hard hats ↓ / hard hats recognised ↑ | 1 % / 70 % | 2 % / 69 % |
-| External: hard hats on people not detected ↓ | 560 | 583 |
+| | v2 FP32 | v2 INT8 | **rj2v FP32** | rj2v INT8 (50 calibration images) | rj2v INT8 (300) |
+|---|---:|---:|---:|---:|---:|
+| Bare heads caught ↑ | 65 % | 65 % | 60 % | 57 % | 55 % |
+| Bare heads called "helmet" ↓ | 0 % | 0 % | 0 % | 0 % | 2 % |
+| **False alarms on hard hats** ↓ | 2 % | 3 % | 3 % | **14 %** | **17 %** |
+| Hard hats recognised ↑ | 87 % | 81 % | 80 % | 62 % | 62 % |
+| **False alarms on vests** ↓ | 2 % | 7 % | 0 % | 8 % | |
+| Vests recognised ↑ | 67 % | 52 % | 66 % | 49 % | |
 
-INT8 keeps most of the safety-critical behaviour (as many bare heads caught, no missing vest or mask accepted, no bare head accepted on the test split; 4 % instead of 3 % on the external images) but **loses some detections**: a few more people go undetected and fewer vests and hard hats are found. Vests suffer most: a vest that is not detected on a clearly visible torso becomes a "no vest" alarm (2 % → 7 %). The model is therefore shipped in both versions: FP32 where accuracy matters, INT8 on small devices. Next steps to close the gap: more calibration images, keeping the most sensitive layers in float, or quantization-aware training.
+INT8 hurts the new model far more than the previous one (hard hats recognised 80 % → 62 %, against 87 % → 81 %), and 300 calibration images, half of them video-like, did not help. A worker whose hard hat or vest is not detected on a clearly visible body part becomes a false alarm, which is exactly the error this project works to remove. Next steps: keeping more layers in float (mixed precision), or quantization-aware training. The previous release's INT8 model stays in v1.0, with the costs in the table.
 
 **Engine benchmark** (COCO `yolov8n`, 640 px, batch 1, end-to-end incl. pre/post-processing, `scripts/benchmark.py`):
 
@@ -224,15 +231,14 @@ With `-v`, every tool call is printed: for this question the agent lists the vio
 git clone https://github.com/MerouaBelhi/edge-perception-agent.git
 cd edge-perception-agent
 pip install -r requirements.txt
-# model files: download site11hh_v2.onnx and site11hh_v2_int8.onnx from the Releases page into models/
+# model file: download site11hhrj2v.onnx from the Releases page into models/
 
 # still images: per-worker decisions drawn on each image
-python scripts/detect_images.py --source path/to/images --model models/site11hh_v2.onnx --out results/images
+python scripts/detect_images.py --source path/to/images --model models/site11hhrj2v.onnx --out results/images
 
 # video: tracking, zones, PPE rules and hazards
-PYTHONPATH=src python -m epa.pipeline --source site.mp4 --model models/site11hh_v2.onnx --imgsz 960 \
+PYTHONPATH=src python -m epa.pipeline --source site.mp4 --model models/site11hhrj2v.onnx --imgsz 960 \
     --zones configs/site_safety_zones.json --safety --hazards --out results/site
-#   (models/site11hh_v2_int8.onnx: 1.9x faster, 3.3x smaller, slightly less accurate: see Edge deployment)
 #   -> results/site/annotated.mp4, events.jsonl, tracks.jsonl, violations.jsonl, evidence/
 
 # questions about the run (needs Ollama: ollama pull qwen2.5:7b && ollama pull qwen2.5vl:3b)
@@ -253,7 +259,26 @@ python scripts/train_ppe.py --data datasets/site11hh/data.yaml --weights models/
 python scripts/eval_safety.py --data datasets/site11 --model models/site11hh_v2.onnx --split test
 python scripts/external_test.py --model models/site11hh_v2.onnx --holdout results/hardhat_holdout.txt
 python scripts/quantize_int8.py --model models/site11hh_v2.onnx --calib datasets/site11/images/val --imgsz 960
+# current model: + Safety Helmet and Reflective Jacket, then video-like copies
+python scripts/prepare_reflective.py --src datasets/reflective_jacket/safety-Helmet-Reflective-Jacket \
+    --base datasets/site11hh --dst datasets/site11hhrj2 --model models/site11hh_v2.onnx
+python scripts/make_video_like.py --data datasets/site11hhrj2/data.yaml --dst datasets/videolike \
+    --out-data datasets/site11hhrj2v/data.yaml
+python scripts/train_ppe.py --data datasets/site11hhrj2v/data.yaml --weights models/site11hh_v2.pt \
+    --imgsz 960 --epochs 40 --patience 0 --name site11hhrj2v
+python scripts/ppe_color_stats.py --data results/rj_holdout/data.yaml --splits test --classes vest \
+    --model models/site11hhrj2v.onnx                       # add --degrade jpeg:30,blur:9 for video-like
 ```
+
+### Web platform: upload a video, get it analysed
+
+```bash
+pip install gradio
+python app/web_app.py            # then open http://localhost:7860
+python app/web_app.py --port 6123   # on a remote server, through ssh -L 6123:localhost:6123 user@server
+```
+
+A page in the browser where any video can be dropped: it runs the full video pipeline (detection, tracking, per-worker decisions with temporal voting, hazards) with one zone covering the whole frame, requiring the items ticked in the form. It returns the annotated video, a table of violations (when, which worker, which rule, and whether the item was detected missing or inferred from a visible body part), the evidence crop of each violation, a summary and the run's JSON files. The length analysed is set in *Settings* (20 s by default, at most 120 s) so that a run on a CPU takes a few minutes; on a CPU, tracking included, expect roughly 5 frames per second (measured on 1080p and 720p clips with the previous release, same network). Checked on clips no model had seen: workers in Canadian-style vests (a dark vest with a reflective X, absent from the training data) were recognised; one false "non-work headwear" alert came from a broom carried next to a dark hard hat, seen from behind.
 
 ### C++ inference engine
 
@@ -261,15 +286,15 @@ python scripts/quantize_int8.py --model models/site11hh_v2.onnx --calib datasets
 # ONNX Runtime release: https://github.com/microsoft/onnxruntime/releases
 export ONNXRUNTIME_DIR=/path/to/onnxruntime-linux-x64-<version>
 cmake -S cpp -B cpp/build && cmake --build cpp/build -j
-./cpp/build/epa_infer models/site11hh_v2_int8.onnx path/to/site.jpg results/cpp_site.jpg
-./cpp/build/epa_infer models/site11hh_v2_int8.onnx path/to/site.mp4 results/cpp_site.mp4
+./cpp/build/epa_infer models/site11hhrj2v.onnx path/to/site.jpg results/cpp_site.jpg
+./cpp/build/epa_infer models/site11hhrj2v.onnx path/to/site.mp4 results/cpp_site.mp4
 ```
 
 The engine reads the input size and class names from the ONNX file, so the same binary runs any of the models. Windows (Visual Studio 2022): install the *Desktop development with C++* workload, OpenCV and ONNX Runtime, then `cmake -S cpp -B cpp/build -DOpenCV_DIR=C:/opencv/build -DONNXRUNTIME_DIR=C:/onnxruntime/<version>` and `cmake --build cpp/build --config Release`. The build copies `onnxruntime.dll` next to the `.exe`, because Windows ships an older one in System32 that would otherwise be loaded and fail.
 
 ### REST API (Docker)
 
-A web service that checks an image sent over HTTP, so other programs (a camera, a phone app, a site dashboard) can use the system without Python or PyTorch. Put a model in `models/` first (`site11hh_v2_int8.onnx` from the Releases page), then:
+A web service that checks an image sent over HTTP, so other programs (a camera, a phone app, a site dashboard) can use the system without Python or PyTorch. Put a model in `models/` first (`site11hhrj2v.onnx` from the Releases page), then:
 
 ```bash
 docker build -t edge-perception-agent .
@@ -285,7 +310,7 @@ curl -F file=@path/to/site.jpg "localhost:8000/detect/annotated?view=boxes" -o b
 
 ## Development history: what failed and how it was fixed
 
-The released model is the fourth generation. The earlier steps are kept here because each one changed the design.
+The released model is the fifth generation. The earlier steps are kept here because each one changed the design.
 
 **1. First model: 3 classes, and a weak `no_helmet` class.** `ppe3` (person, helmet, no_helmet) was trained on [Construction-PPE](https://docs.ultralytics.com/datasets/detect/construction-ppe/) (Ultralytics, AGPL-3.0). Helmets were detected well (mAP50 0.94), bare heads poorly (0.14), and five times more training did not help (0.16 → 0.14): the dataset had about 400 bare heads, mostly in offices and sports scenes, so the model could partly learn "construction background → helmet". Relying on `no_helmet` boxes, the system caught only 36 % of bare heads. **Inferring a missing helmet from a clearly visible head** raised this to 89 % (validation split) without more false alarms, which is why step 3 above exists. Tighter matching rules (helmet centred above the person, shorter head region) were compared on the validation split and none improved the system, so they were not adopted.
 
@@ -312,6 +337,12 @@ The released model is the fourth generation. The earlier steps are kept here bec
 
 0.6 is the lowest value that removes both errors. The sweep was run on the test split, but the value was chosen to remove the two external errors, and it lowers the test score instead of raising it, so the test numbers are not flattered by the choice. Because a weak vest becomes `unknown` and not "no vest", false alarms do not change; the cost is more `?` on single images. In a safety system an uncertain "I don't know", which goes to review (or to the VLM), is preferable to a wrong `OK`, which nobody looks at.
 
+**6. Real video: orange vests called "no vest".** On the real test video, `site11hh_v2` raised 27 false alerts out of 69, most of them on orange vests. `scripts/ppe_color_stats.py` gave the reason on photos: vests in training were 44 % yellow and 12 % orange, the original test split has only 2 orange vests, and on 1,575 held-out images of another dataset v2 found 29 % of orange vests. **Adding [Safety Helmet and Reflective Jacket](https://www.kaggle.com/datasets/niravnaik/safety-helmet-and-reflective-jacket)** (`scripts/prepare_reflective.py`) fixed the photos (orange 29 % → 89 %) but a first version lost people: the dataset labels only helmets and vests, the current model's pseudo-labels missed some workers, and those were learned as background (hard-hat workers not detected: 20 of 101 on the test split). The fix keeps an image only if every labelled helmet and vest lies inside a detected person (`rj2`). A larger zoom augmentation (`scale 0.9`) was also tried and changed nothing useful, so it was dropped.
+
+**7. Video frames are not photos.** `rj2` found 85 % of close-up vests in photos and still missed them on video. The same held-out photos were degraded like video frames (`ppe_color_stats.py --degrade jpeg:30,blur:9`): orange vests found **70 % → 35 %**. Training on **video-like copies** of the same licensed images (`scripts/make_video_like.py`: motion blur, lower resolution, JPEG 15–60, on half of the training images; no new images, no new licence) gave `site11hhrj2v`: orange vests 74 % on the degraded photos, 76 % on the clean ones, and 0 % false alarms on vests on the test split. Two ideas were measured and dropped on the way: labelling missed vests in other videos through the tracker (`scripts/mine_vest_frames.py`: only 35 frames from 14 clips, because a vest the model never sees cannot be copied along its track), and a rule for heads hidden at the top of the box (no change on the video, one bare head lost on the test split).
+
+**8. Evidence the rules threw away.** `scripts/probe_frames.py` on the remaining false alerts showed that the model **did see the orange vests, at scores 0.3–0.7**. Below 0.6 a vest was ignored, so the frames that remained were the ones where it was missed, and "no vest" won the vote. A weak vest now counts against an inferred "no vest", still without making the worker `OK`: 5 alerts removed on the video, all false, none added. Single images are unchanged (a weak vest already gave `?`). The same review showed that on video every inferred "no hard hat" was false, so on video a missing hard hat now needs a detected bare head or cap (test split, single images: inference stays on; turned off it would lose 2 of 40 bare heads).
+
 ---
 
 ## Data and licenses
@@ -321,7 +352,9 @@ The released model is the fourth generation. The earlier steps are kept here bec
 | [Construction Site Safety](https://www.kaggle.com/datasets/snehilsanyal/construction-site-safety-image-dataset-roboflow) (Roboflow) | CC BY 4.0 | training and test (released model) |
 | [Open Images V7](https://storage.googleapis.com/openimages/web/index.html) | annotations CC BY 4.0, images CC BY 2.0 | non-work headwear and vehicles |
 | [Hard Hat Workers](https://huggingface.co/datasets/Voxel51/hard-hat-detection) (Make ML; Kaggle andrewmvd; Voxel51) | CC0 | training + 500 held-out images (external test) |
+| [Safety Helmet and Reflective Jacket](https://www.kaggle.com/datasets/niravnaik/safety-helmet-and-reflective-jacket) (Kaggle, niravnaik) | Apache 2.0 | training (helmet and vest labels) + 1,575 held-out test images |
 | [Construction-PPE](https://docs.ultralytics.com/datasets/detect/construction-ppe/) (Ultralytics) | AGPL-3.0 | first model only (`ppe3`), not the released one |
+| Eight construction clips from [Pexels](https://www.pexels.com/license/) (videos 19832492, 19832481, 18689366, 13921039, 32245123, 8964768, 19832500, 8965526) | Pexels license | evaluation only: not trained on, not redistributed |
 
 The figures in this README show images from these datasets, with the source under each figure; images carrying a third-party watermark were left out. The training plots are produced by this project.
 
@@ -342,6 +375,7 @@ src/epa/
   scene_store.py     query layer over a run (the agent's tools)
   llm.py             OpenAI-compatible client (chat with tools, vision)
   api.py             FastAPI service
+app/web_app.py       web platform (Gradio): upload a video, get the analysed video, violations and evidence
 cpp/main.cpp         C++ inference engine (ONNX Runtime C++ API + OpenCV)
 configs/             zones and the PPE each zone requires
 scripts/
@@ -352,6 +386,11 @@ scripts/
   eval_safety.py          per-worker evaluation of the hard hat / vest / mask decisions
   external_test.py        evaluation on the held-out Hard Hat Workers images
   compare_models.py       before / after per image, most improved and most degraded
+  prepare_reflective.py   Safety Helmet and Reflective Jacket -> training, with a held-out part
+  make_video_like.py      compressed / blurred copies of the training images
+  ppe_color_stats.py      vests and hard hats by colour or size, recall per group (--degrade: video-like)
+  probe_frames.py         detector scores on chosen video frames
+  mine_vest_frames.py     vest labels copied along a track (experiment, not used for the release)
   detect_images.py        rules on still images
   training_report.py      per-epoch table, loss curves, TensorBoard logs
   collect_assets.py       copy README figures and tables out of runs/ (git-ignored)
@@ -367,12 +406,14 @@ docs/training/       per-epoch tables and evaluation results
 
 ## Roadmap
 
+- [ ] An INT8 model without extra false alarms (mixed precision or quantization-aware training)
+- [ ] Workers very close to the camera or half hidden: video frames of these cases in training
 - [ ] Benchmarks on ARM (Raspberry Pi / Jetson) and with TensorRT
 - [ ] Zone logic, safety rules and tracking in the C++ engine
 - [ ] Ground-plane calibration (homography) for distances in metres
 - [ ] More on-site bare heads, machines and cones in the training data; motorcycle helmets
 - [ ] Pose estimation (YOLOv8-pose) for falls and unsafe postures
-- [ ] A recorded construction-site video: README demo and a full agent transcript
+- [ ] A full agent transcript on a real construction video
 - [ ] Video streams and the scene agent in the REST API
 
 ## License
