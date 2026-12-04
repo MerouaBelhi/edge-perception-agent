@@ -11,6 +11,6 @@ jobs:
         with:
           python-version: "3.11"
       - name: Install
-        run: pip install numpy pytest httpx opencv-python-headless onnxruntime pyyaml fastapi python-multipart
+        run: pip install numpy pytest "httpx<0.29" opencv-python-headless onnxruntime pyyaml "fastapi>=0.110,<0.116" python-multipart
       - name: Unit tests
         run: PYTHONPATH=src pytest -q tests

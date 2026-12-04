@@ -28,7 +28,6 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-from ultralytics import YOLO
 
 from epa.hazards import HazardConfig, HazardMonitor, foot
 from epa.safety import SafetyConfig, SafetyMonitor, ppe_summary
@@ -183,6 +182,7 @@ def run(source: str, model_path: str, zones_path: str | None, out_dir: str,
     """progress: optional callable(frames_done, frames_total) called every 10 frames
     (used by the web app to show a progress bar).
     infer_helmet: also infer "no hard hat" from the absence of a helmet box (see --helmet-inference)."""
+    from ultralytics import YOLO  # here, so the rules and JSON helpers import without it (CI)
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     kf_dir = out / "keyframes"
