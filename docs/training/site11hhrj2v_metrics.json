@@ -1,0 +1,75 @@
+{
+  "split": "test",
+  "imgsz": 960,
+  "epochs": 40,
+  "mAP50": 0.707,
+  "mAP50-95": 0.407,
+  "per_class": {
+    "person": {
+      "precision": 0.741,
+      "recall": 0.706,
+      "mAP50": 0.743,
+      "mAP50-95": 0.446
+    },
+    "helmet": {
+      "precision": 0.833,
+      "recall": 0.836,
+      "mAP50": 0.868,
+      "mAP50-95": 0.467
+    },
+    "no_helmet": {
+      "precision": 0.768,
+      "recall": 0.565,
+      "mAP50": 0.497,
+      "mAP50-95": 0.253
+    },
+    "vest": {
+      "precision": 0.828,
+      "recall": 0.803,
+      "mAP50": 0.834,
+      "mAP50-95": 0.503
+    },
+    "no_vest": {
+      "precision": 0.84,
+      "recall": 0.567,
+      "mAP50": 0.686,
+      "mAP50-95": 0.394
+    },
+    "mask": {
+      "precision": 0.953,
+      "recall": 0.714,
+      "mAP50": 0.757,
+      "mAP50-95": 0.512
+    },
+    "no_mask": {
+      "precision": 0.899,
+      "recall": 0.646,
+      "mAP50": 0.82,
+      "mAP50-95": 0.358
+    },
+    "other_headwear": {
+      "precision": 0.802,
+      "recall": 0.691,
+      "mAP50": 0.754,
+      "mAP50-95": 0.516
+    },
+    "machinery": {
+      "precision": 0.946,
+      "recall": 0.773,
+      "mAP50": 0.854,
+      "mAP50-95": 0.551
+    },
+    "vehicle": {
+      "precision": 0.779,
+      "recall": 0.359,
+      "mAP50": 0.483,
+      "mAP50-95": 0.282
+    },
+    "safety_cone": {
+      "precision": 0.732,
+      "recall": 0.467,
+      "mAP50": 0.478,
+      "mAP50-95": 0.195
+    }
+  }
+}

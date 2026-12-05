@@ -115,7 +115,7 @@ On the original test split, v2 keeps its behaviour: bare heads called "helmet" 0
 
 **Control experiment: one clean training run.** `site11hh_v2` is the end of a chain of fine-tunings (640 px → 960 px → + external data). To check that the chain does not hide anything, the same final dataset was trained once from the COCO weights for 100 epochs with no early stopping (`site_final`):
 
-| | `site11hh_v2` (released) | `site_final` (single run) |
+| | `site11hh_v2` (previous release) | `site_final` (single run) |
 |---|---:|---:|
 | External: bare heads caught ↑ | 70 % | **72 %** |
 | External: bare heads called "helmet" ↓ | **3 %** | 4 % |
@@ -128,13 +128,17 @@ On the original test split, v2 keeps its behaviour: bare heads called "helmet" 0
 | Test: `helmet` box mAP50 | **0.84** | 0.78 |
 | Best validation mAP50 | **0.787** (epoch 38/40) | 0.774 (epoch 97/100) |
 
-The two are close: the single run is slightly better on the external sites and worse on the original data, mostly on the `helmet` box. A likely cause is **box style**: Hard Hat Workers draws helmet boxes differently from Construction Site Safety. With 16k external helmet boxes, the single run learned the external style, while `site11hh_v2`, fine-tuned from a model that already knew the original style, kept it. The released model stays `site11hh_v2`, which is better on the error that matters most: a bare head accepted as a hard hat (0 % on the original test split).
+The two are close: the single run is slightly better on the external sites and worse on the original data, mostly on the `helmet` box. A likely cause is **box style**: Hard Hat Workers draws helmet boxes differently from Construction Site Safety. With 16k external helmet boxes, the single run learned the external style, while `site11hh_v2`, fine-tuned from a model that already knew the original style, kept it. `site11hh_v2` was kept, being better on the error that matters most: a bare head accepted as a hard hat (0 % on the original test split), and the current model was fine-tuned from it.
 
 ### Training diagnostics
 
-`site11hh_v2`: 40 epochs at 960 px from `site11_960`, best epoch 38 (validation mAP50 0.787, mAP50-95 0.515; its validation split includes 200 Hard Hat Workers images, so these numbers are not comparable to earlier models). Train and validation losses fall together to the end (val box 1.31 → 1.21, val cls 1.05 → 0.90, val dfl 1.52 → 1.43): no overfitting. The step in train cls loss at epoch 31 is mosaic augmentation switched off for the last 10 epochs (`close_mosaic`), not an anomaly.
+**Released model, `site11hhrj2v`:** 40 epochs at 960 px from `site11hh_v2`, best epoch 37 (validation mAP50 0.780, mAP50-95 0.516; its validation split adds 300 Safety Helmet and Reflective Jacket images, so these numbers are not comparable to earlier models). Train and validation losses fall together to the end (val box 1.23 → 1.11, val cls 0.94 → 0.81, val dfl 1.48 → 1.38): no overfitting. Validation mAP dips at epochs 2–4 (0.69 → 0.59) and is back by epoch 9. The step in train cls loss at epoch 31 is mosaic switched off for the last 10 epochs (`close_mosaic`).
 
-![training curves, released model](assets/training/site11hh_v2_curves.png)
+![training curves, released model](assets/training/site11hhrj2v_curves.png)
+
+**Previous release, `site11hh_v2`:** 40 epochs at 960 px from `site11_960`, best epoch 38 (validation mAP50 0.787, mAP50-95 0.515; its validation split includes 200 Hard Hat Workers images, so these numbers are not comparable to earlier models). Train and validation losses fall together to the end (val box 1.31 → 1.21, val cls 1.05 → 0.90, val dfl 1.52 → 1.43): no overfitting. The step in train cls loss at epoch 31 is mosaic augmentation switched off for the last 10 epochs (`close_mosaic`), not an anomaly.
+
+![training curves, previous release](assets/training/site11hh_v2_curves.png)
 
 The control run's curves are a clean reference: train and validation losses fall together for 100 epochs, validation box loss is flat from epoch ~85 (converged), and train cls loss drops at epoch 91 when mosaic is switched off.
 
@@ -145,9 +149,9 @@ The control run's curves are a clean reference: train and validation losses fall
 | ![results](assets/training/results.png) | ![confusion matrix](assets/training/confusion_matrix_normalized.png) |
 | ![precision-recall](assets/training/BoxPR_curve.png) | ![F1-confidence](assets/training/BoxF1_curve.png) |
 
-*Drawn by Ultralytics at the end of training, on the **validation** split (all classes mAP50 0.79). The tables above use the **test** split (0.72), which was not used to choose the best epoch. The loss curves above are drawn by `scripts/training_report.py` from the `results.csv` that Ultralytics writes after each epoch.*
+*Drawn by Ultralytics at the end of training, on the **validation** split (all classes mAP50 0.78), which was used to choose the best epoch; the decision tables above use the test split and held-out images instead. The loss curves above are drawn by `scripts/training_report.py` from the `results.csv` that Ultralytics writes after each epoch.*
 
-Per-epoch tables (box, cls and dfl losses, train and validation, and validation metrics): [`docs/training/site11hh_v2_epochs.md`](docs/training/site11hh_v2_epochs.md), [`docs/training/site_final_epochs.md`](docs/training/site_final_epochs.md). Interactive: `python scripts/training_report.py --run site11hh_v2 site_final --tensorboard && tensorboard --logdir runs/tensorboard`.
+Per-epoch tables (box, cls and dfl losses, train and validation, and validation metrics): [`docs/training/site11hhrj2v_epochs.md`](docs/training/site11hhrj2v_epochs.md), [`docs/training/site11hh_v2_epochs.md`](docs/training/site11hh_v2_epochs.md), [`docs/training/site_final_epochs.md`](docs/training/site_final_epochs.md). Interactive: `python scripts/training_report.py --run site11hhrj2v site11hh_v2 site_final --tensorboard && tensorboard --logdir runs/tensorboard`.
 
 ---
 
