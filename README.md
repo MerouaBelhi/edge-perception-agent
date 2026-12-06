@@ -2,10 +2,9 @@
 
 **Real-time worker-safety monitoring for construction sites, built to run on a CPU.** A YOLOv8n detector, multi-object tracking and per-worker decision rules flag missing hard hats, high-visibility vests and masks, non-work headwear (caps, sun hats, bicycle helmets), workers too close to machinery and people inside coned-off areas. Inference runs with ONNX Runtime in Python and C++, with INT8 quantization, and an LLM + vision-language agent answers questions about the video and can check each alert on its evidence image.
 
-![results on construction-site images](assets/results_panel.jpg)
+![results on real construction video](assets/results_panel.jpg)
 
-*Released model on held-out construction-site images, checking what a construction site requires: hard hat and vest. Masks are checked only in zones that require them (a paint room in `configs/site_safety_zones.json`, or `--requires helmet vest mask`), so they are not judged here. Green `OK`: hard hat and vest worn. Red: what is missing (`no vest`, `no helmet`, `not hard hat` = non-work headwear). Grey `?`: cannot be judged (operator in a cab, person too small or hidden), and `? vest`: a vest detected with too little confidence to be trusted (see *Development history*, step 5). Yellow: machines and vehicles.
-Images: [Construction Site Safety](https://www.kaggle.com/datasets/snehilsanyal/construction-site-safety-image-dataset-roboflow) (Roboflow, via Kaggle), CC BY 4.0; boxes and labels drawn by this project.*
+*Released model on frames of the real construction test video (none of it was trained on), checking hard hat and vest per tracked worker. Top left: caps and a head scarf are not hard hats (`not a hard hat`), and no vest. Top right: one worker with hard hat and vest (green), the other without a vest, which raises a violation once it has lasted about 1 s (red banner). Bottom left: hard hat and vest (green); the man in coveralls with reflective stripes has no high-visibility vest (red). Bottom right: both workers `OK`; a distant person is grey `?` (too small to judge), not alarmed. Green: everything required is worn. Red: what is missing. Grey `?`: cannot be judged. Frames from [Pexels](https://www.pexels.com/license/) videos [18689366](https://www.pexels.com/video/18689366/), [8964768](https://www.pexels.com/video/8964768/), [32245123](https://www.pexels.com/video/32245123/) and [8965526](https://www.pexels.com/video/8965526/); boxes and labels drawn by this project.*
 
 | Part | What is implemented |
 |---|---|
@@ -106,10 +105,6 @@ Fix (`scripts/prepare_hardhat.py`): 500 images were set aside first and never tr
 
 **v1 fixed the hard hats but lost people.** `scripts/compare_models.py` saves the most improved and the most degraded images automatically, so the review is not cherry-picked. The degraded ones showed one main cause: more workers were not detected at all (578 → 659). v1 added the previous model's people only at confidence ≥ 0.5, so many real people stayed unlabelled and were learned as background. **v2 lowers that threshold to 0.3** (`--person-conf 0.3`), everything else unchanged: missed people drop below the original model (560), and the broken heads fall from 126 to 69. In the reviewed worst v2 cases, no worker with a hard hat was flagged and no bare head was accepted: the remaining regressions are missed people. Part of them are an artefact of the dataset, whose 416 px images are padded with mirrored copies: heads in the mirrored borders count as ground truth.
 
-![before / after on held-out external images](assets/before_after.jpg)
-
-*Held-out external images, before (left) and after (right), with the full decision drawn (hard hat + vest). Before, coloured hard hats were judged "no helmet" or "not hard hat"; after, they are recognised, and the alert that remains, "no vest", is correct: these workers wear no high-visibility vest. The title bars count hard-hat decisions only, since this dataset labels heads, not vests. In the second row, a red and a pink shirt were first accepted as vests (`OK`); with the minimum vest score (*Development history*, step 5) they are now `? vest`: not accepted, and no false alarm. Also visible: a few people too small to judge (`?`), and mirrored copies at the bottom of each image, which come from the dataset's padding. Pairs chosen automatically among the most improved (`scripts/compare_models.py --check-vest`), leaving out an image with a third-party watermark.
-Images: [Hard Hat Workers](https://huggingface.co/datasets/Voxel51/hard-hat-detection) (Make ML, via Kaggle and Voxel51), CC0; boxes and labels drawn by this project.*
 
 On the original test split, v2 keeps its behaviour: bare heads called "helmet" 0 %, false alarms on hard hats 2 % (4 % before), hard hats recognised 87 % (83 %), bare heads caught 65 % (68 %). Two costs: 4 of the 191 workers in non-work headwear (2 %) are now accepted as wearing a hard hat (0 before), and the `helmet` *box* mAP50 on the test split fell from 0.96 to 0.84 while the per-worker decisions improved. With 16k extra hard hats in training, the helmet class became more permissive and partly learned the external dataset's box style (see the control experiment below).
 
@@ -358,9 +353,9 @@ The released model is the fifth generation. The earlier steps are kept here beca
 | [Hard Hat Workers](https://huggingface.co/datasets/Voxel51/hard-hat-detection) (Make ML; Kaggle andrewmvd; Voxel51) | CC0 | training + 500 held-out images (external test) |
 | [Safety Helmet and Reflective Jacket](https://www.kaggle.com/datasets/niravnaik/safety-helmet-and-reflective-jacket) (Kaggle, niravnaik) | Apache 2.0 | training (helmet and vest labels) + 1,575 held-out test images |
 | [Construction-PPE](https://docs.ultralytics.com/datasets/detect/construction-ppe/) (Ultralytics) | AGPL-3.0 | first model only (`ppe3`), not the released one |
-| Eight construction clips from [Pexels](https://www.pexels.com/license/) (videos 19832492, 19832481, 18689366, 13921039, 32245123, 8964768, 19832500, 8965526) | Pexels license | evaluation only: not trained on, not redistributed |
+| Eight construction clips from [Pexels](https://www.pexels.com/license/) (videos 19832492, 19832481, 18689366, 13921039, 32245123, 8964768, 19832500, 8965526) | Pexels license | evaluation only, not trained on; four annotated frames shown in the first figure, the videos themselves not redistributed |
 
-The figures in this README show images from these datasets, with the source under each figure; images carrying a third-party watermark were left out. The training plots are produced by this project.
+The only photographs shown in this README are frames of the Pexels test videos, whose license allows them to be shown and modified; the boxes and labels on them are drawn by this project. No image of the training or test datasets is redistributed here. The training plots are produced by this project.
 
 Training uses [Ultralytics YOLOv8](https://github.com/ultralytics/ultralytics) (AGPL-3.0), so this project, including the released models, is distributed under the same license.
 

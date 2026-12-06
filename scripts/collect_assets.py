@@ -5,7 +5,7 @@
 
 Copies into assets/training/:
     results.png, confusion_matrix_normalized.png, BoxPR_curve.png, BoxF1_curve.png,
-    val_batch1_pred.jpg      (Ultralytics plots of the released run)
+    labels.jpg               (Ultralytics plots of the released run; no dataset photos)
     <run>_curves.png, <control>_curves.png   (scripts/training_report.py)
 and into docs/training/ the per-epoch tables (<run>_epochs.md, ...) and the
 evaluation tables written by eval_safety.py / external_test.py.
@@ -16,8 +16,7 @@ import argparse
 import shutil
 from pathlib import Path
 
-PLOTS = ["results.png", "confusion_matrix_normalized.png", "BoxPR_curve.png", "BoxF1_curve.png",
-         "val_batch1_pred.jpg", "val_batch0_pred.jpg", "labels.jpg"]
+PLOTS = ["results.png", "confusion_matrix_normalized.png", "BoxPR_curve.png", "BoxF1_curve.png", "labels.jpg"]  # no dataset photos (val_batch*)
 
 
 def find_run(name: str) -> Path | None:
