@@ -531,3 +531,36 @@ def test_weak_vest_ignored_lets_absence_win():
 
 def test_weak_vest_blocks_inferred_no_vest_by_default():
     assert "vest_required" not in _weak_vest_run(SafetyConfig())
+
+
+# ---- top_cut_frac: a worker cut by the top edge of the frame gets no "missing" verdict
+def _top_cut_run(cfg, top):
+    """Person box starting at y=top in a 200 px frame; a no_helmet box at its top every frame."""
+    z = Zone("site", ZONE, classes={"person"}, requires={"helmet", "vest"})
+    mon = SafetyMonitor([z], cfg)
+    for i in range(40):
+        p = {"track_id": 1, "cls_name": "person", "score": 0.9, "box": [35, top, 85, 190]}
+        bare = {"track_id": 9, "cls_name": "no_helmet", "score": 0.8, "box": [50, top, 70, top + 15]}
+        step(z, mon, i, [p, bare])
+    return sorted(v["rule"] for v in mon.violations)
+
+
+def test_top_cut_off_keeps_old_behaviour():
+    assert _top_cut_run(SafetyConfig(), 15) == ["helmet_required", "vest_required"]
+
+
+def test_top_cut_blocks_missing_verdicts_at_the_edge():
+    assert _top_cut_run(SafetyConfig(top_cut_frac=0.1, frame_h=200), 15) == []
+
+
+def test_top_cut_does_not_touch_workers_away_from_the_edge():
+    assert _top_cut_run(SafetyConfig(top_cut_frac=0.1, frame_h=200), 40) == ["helmet_required", "vest_required"]
+
+
+def test_top_cut_still_accepts_a_seen_helmet():
+    z = Zone("site", ZONE, classes={"person"}, requires={"helmet"})
+    mon = SafetyMonitor([z], SafetyConfig(top_cut_frac=0.1, frame_h=200))
+    for i in range(30):
+        p = {"track_id": 1, "cls_name": "person", "score": 0.9, "box": [35, 15, 85, 190]}
+        step(z, mon, i, [p, _hat_on(p)])
+    assert mon.violations == [] and mon._state(1).status == "helmet"

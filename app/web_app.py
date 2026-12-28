@@ -29,12 +29,25 @@ sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "scripts"))
 from epa.pipeline import alert_message, run  # noqa: E402
 from to_h264 import ffmpeg_exe  # noqa: E402
+from render_dashboard import PrivacyGuard, blur_evidence, blur_video, render as render_console  # noqa: E402
+
+_GUARD = None
+
+
+def privacy_guard():
+    """Generic person detector for blurring people the PPE run did not track (loaded once)."""
+    global _GUARD
+    if _GUARD is None:
+        _GUARD = PrivacyGuard(str(ROOT / "models" / "yolov8n.pt")
+                              if (ROOT / "models" / "yolov8n.pt").exists() else "yolov8n.pt")
+    return _GUARD
 
 MODELS = {                                   # first available one is the default
     "site11hhrj2v (released)": "models/site11hhrj2v.onnx",
     "site11hh_v2 (previous release)": "models/site11hh_v2.onnx",
     "site11hh_v2 INT8 (faster, more false vest alarms)": "models/site11hh_v2_int8.onnx",
 }
+VIEWS = ["Console: decision over time", "Annotated video"]
 RULE_NAMES = {"helmet_required": "No hard hat", "vest_required": "No high-visibility vest",
               "mask_required": "No mask", "machine_proximity": "Too close to a machine",
               "cone_area_entry": "Inside a coned-off area"}
@@ -91,7 +104,8 @@ def summary_markdown(s: dict, violations: list[dict], seconds: float) -> str:
     return "\n".join(lines)
 
 
-def analyse(video, model_name, requires, hazards, max_seconds, conf, progress=None):
+def analyse(video, model_name, requires, hazards, max_seconds, conf, progress=None, view=VIEWS[0],
+            blur=True):
     if not video:
         raise ValueError("Upload a video first.")
     if not requires and not hazards:
@@ -116,13 +130,31 @@ def analyse(video, model_name, requires, hazards, max_seconds, conf, progress=No
                   safety=bool(requires), hazards=bool(hazards), progress=report)
     seconds = time.time() - t0
 
-    if progress is not None:
-        progress(1.0, desc="encoding the video")
-    video_out = to_browser_mp4(run_dir / "annotated.mp4", run_dir / "annotated_h264.mp4")
+    if view == VIEWS[0]:
+        # the same decisions, re-drawn as an operator console (incident feed + decision over time)
+        def report_draw(done, total):
+            if progress is not None and total:
+                progress(min(done / total, 1.0), desc=f"drawing the console: frame {done} / {total}")
+        video_out = render_console(run_dir, run_dir / "console.mp4", video=str(video),
+                                   max_frames=summary.get("frames"), progress=report_draw, blur=blur,
+                                   guard=privacy_guard() if blur else None)
+    elif blur:
+        def report_blur(done, total):
+            if progress is not None and total:
+                progress(min(done / total, 1.0), desc=f"blurring faces: frame {done} / {total}")
+        video_out = blur_video(run_dir, run_dir / "annotated.mp4", run_dir / "annotated_blur.mp4", report_blur,
+                               guard=privacy_guard())
+    else:
+        if progress is not None:
+            progress(1.0, desc="encoding the video")
+        video_out = to_browser_mp4(run_dir / "annotated.mp4", run_dir / "annotated_h264.mp4")
     vfile = run_dir / "violations.jsonl"
     violations = [json.loads(l) for l in vfile.read_text().splitlines() if l.strip()] if vfile.exists() else []
     table = [describe(v) for v in violations]
     evidence = sorted(str(p) for p in (run_dir / "evidence").glob("*.jpg")) if (run_dir / "evidence").exists() else []
+    if blur and evidence:
+        w, h = summary.get("resolution", [0, 0])[:2]
+        evidence = blur_evidence(run_dir, (int(w), int(h)), guard=privacy_guard()) or evidence
     files = [str(run_dir / f) for f in ("summary.json", "violations.jsonl", "tracks.jsonl")
              if (run_dir / f).exists() and (run_dir / f).stat().st_size > 0]
     return str(video_out), table, evidence, summary_markdown(summary, violations, seconds), files
@@ -137,10 +169,10 @@ def build_ui():
         raise SystemExit("No model in models/: download site11hhrj2v.onnx (or site11hh_v2.onnx) "
                          "from the GitHub Releases page.")
 
-    def on_run(video, model_name, requires, hazards, max_seconds, conf, progress=gr.Progress()):
+    def on_run(video, model_name, requires, hazards, max_seconds, conf, view, blur, progress=gr.Progress()):
         try:
             vid, table, evidence, md, files = analyse(video, model_name, requires, hazards,
-                                                      max_seconds, conf, progress)
+                                                      max_seconds, conf, progress, view, blur)
         except ValueError as e:
             raise gr.Error(str(e))
         df = pd.DataFrame(table) if table else pd.DataFrame(
@@ -159,6 +191,8 @@ def build_ui():
                 requires = gr.CheckboxGroup(["helmet", "vest", "mask"], value=["helmet", "vest"],
                                             label="Required on site")
                 hazards = gr.Checkbox(value=True, label="Hazards: machine proximity and coned-off areas")
+                view = gr.Radio(VIEWS, value=VIEWS[0], label="Result view")
+                blur = gr.Checkbox(value=True, label="Blur faces (hard hats and caps stay visible)")
                 with gr.Accordion("Settings", open=False):
                     model_name = gr.Radio(models, value=models[0], label="Model")
                     max_seconds = gr.Slider(5, MAX_SECONDS_LIMIT, value=20, step=5,
@@ -173,14 +207,16 @@ def build_ui():
         evidence = gr.Gallery(label="Evidence (the worker when the violation was raised)", columns=6,
                               height="auto")
         files = gr.File(label="Run files (JSON)", file_count="multiple")
-        gr.Markdown("Green `OK`: hard hat (and vest) worn. Red: what is missing. Grey `?`: cannot be judged. "
-                    "Yellow: machines and vehicles.\n\n"
+        gr.Markdown("Green `helmet | vest`: worn. Red `no helmet`, `not a hard hat`, `no vest`: missing. "
+                    "Grey `? helmet`, `? vest`: cannot be judged. Yellow: machines and vehicles. "
+                    "In the console, *decision over time* shows each worker's helmet and vest decision over "
+                    "the last 6 s; the white marker is where the alert was raised.\n\n"
                     "**Known limits:** the model is trained on construction-site images; on other scenes the "
                     "results are not meaningful. Workers very close to the camera or half hidden (behind a "
                     "plank, bent over) can still get a false *no vest*; a weak vest detection gives `?`, "
                     "never *OK*. "
                     "A video, unlike a photo, gives a worker many chances to be seen with the item.")
-        go.click(on_run, [video, model_name, requires, hazards, max_seconds, conf],
+        go.click(on_run, [video, model_name, requires, hazards, max_seconds, conf, view, blur],
                  [out_video, violations, evidence, summary, files])
     return demo
 

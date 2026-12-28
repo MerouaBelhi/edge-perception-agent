@@ -70,6 +70,13 @@ class SafetyConfig:
                                         # a 416 px detector, and his helmet ~5 px (undetectable)
     border_px: int = 10                 # person box near the top border: head may be cut off
                                         # (3 px missed a legs-only box starting at y=5)
+    top_cut_frac: float | None = None   # if set: a person box starting within this fraction of the
+    frame_h: int | None = None          # frame height (frame_h) from the top is "cut by the top
+                                        # edge": no "no hard hat" (detected or inferred) and no inferred
+                                        # "no vest"; a seen hard hat / vest still counts. Video: 0.03 by
+                                        # default in epa.pipeline. On real video it removed the 2 false
+                                        # alarms of 20 on a new clip set (workers cut by the top edge) and
+                                        # changed none of the 38 alerts of the test video (0.03 and 0.06)
     rearm_helmet_s: float = 2.0         # an item must be worn this long to re-arm an alert: a
                                         # shorter run is usually another worker's PPE behind
     reid_window_s: float = 3.0          # duplicate-alert guard: a violating track that vanished
@@ -263,11 +270,19 @@ def _hidden_by_nearer(p, persons, point) -> bool:
                for o in persons)
 
 
+def top_cut(box, cfg: SafetyConfig) -> bool:
+    """Person box touching the top of the frame: head and upper torso may be outside it."""
+    m = cfg.border_px
+    if cfg.top_cut_frac is not None and cfg.frame_h:
+        m = max(m, cfg.top_cut_frac * cfg.frame_h)
+    return box[1] <= m
+
+
 def head_clearly_visible(p: dict, persons: list[dict], ppe: list[dict],
                          cfg: SafetyConfig) -> bool:
     """True only when the absence of a helmet box on this head is meaningful."""
     x1, y1, x2, y2 = p["box"]
-    if (y2 - y1) * cfg.input_scale < cfg.min_person_height or y1 <= cfg.border_px:
+    if (y2 - y1) * cfg.input_scale < cfg.min_person_height or top_cut(p["box"], cfg):
         return False
     r = head_region(p["box"], cfg)
     # Any head PPE box on this head, even one matched to another (overlapping /
@@ -284,7 +299,7 @@ def torso_clearly_visible(p: dict, persons: list[dict], dets: list[dict],
     x1, y1, x2, y2 = p["box"]
     if (y2 - y1) * cfg.input_scale < cfg.min_person_height:
         return False
-    if y1 <= cfg.border_px:                 # cut by the top of the image: often only the legs
+    if top_cut(p["box"], cfg):              # cut by the top of the image: often only the legs
         return False                        # are in view, so the torso may not be there at all
     r = torso_region(p["box"], cfg)
     if any(d["cls_name"] in cfg.torso_classes and _inside(_centre(d["box"]), r)
@@ -479,6 +494,9 @@ class SafetyMonitor:
             st.last_box, st.last_t = p["box"], t
 
             vote = head.get(tid)
+            if (cfg.top_cut_frac is not None and vote in (cfg.missing_class, cfg.wrong_class)
+                    and top_cut(p["box"], cfg)):
+                vote = None                         # part of a head at the frame edge: no verdict
             if vote is None and cfg.infer_from_absence and head_clearly_visible(p, persons, others, cfg):
                 vote = INFERRED
             st.votes.append(vote)

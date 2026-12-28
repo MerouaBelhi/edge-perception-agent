@@ -19,3 +19,7 @@ photos/
 results/*
 !results/*.md
 !results/*.json
+
+# videos dropped in the repo root (test clips, joined videos)
+/*.mp4
+/*.mov

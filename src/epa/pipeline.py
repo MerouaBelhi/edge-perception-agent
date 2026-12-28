@@ -178,7 +178,8 @@ def run(source: str, model_path: str, zones_path: str | None, out_dir: str,
         min_ppe_width: float | None = None, hazards: bool = False,
         near_factor: float = 1.0, only_moving: bool = False,
         cone_keep_out: tuple = ("person",), progress=None,
-        infer_helmet: bool = False, weak_vest_counts: bool = True) -> dict:
+        infer_helmet: bool = False, weak_vest_counts: bool = True,
+        top_cut_frac: float | None = 0.03) -> dict:
     """progress: optional callable(frames_done, frames_total) called every 10 frames
     (used by the web app to show a progress bar).
     infer_helmet: also infer "no hard hat" from the absence of a helmet box (see --helmet-inference)."""
@@ -219,7 +220,8 @@ def run(source: str, model_path: str, zones_path: str | None, out_dir: str,
                                                     window=max(5, round(1.5 * src_fps)),
                                                     min_ppe_width=min_ppe_width,
                                                     infer_from_absence=infer_helmet,
-                                                    weak_vest_counts=weak_vest_counts),
+                                                    weak_vest_counts=weak_vest_counts,
+                                                    top_cut_frac=top_cut_frac or None, frame_h=H),
                                 evidence_dir=out / "evidence")
         if not monitor.zones:
             print('warning: no zone has "requires": ["helmet"] or ["vest"], no violation can be raised')
@@ -392,6 +394,10 @@ def main():
                         "false (worker bent over, head behind a beam, hard hat under a cable), every "
                         "true one came from a detected bare head / cap; a video gives the detector many "
                         "frames to see the head. Still on for single images (scripts/eval_safety.py, API)")
+    p.add_argument("--top-cut", type=float, default=0.03,
+                   help="person boxes starting within this fraction of the frame height from the top "
+                        "are cut by the edge: no 'no hard hat' and no inferred 'no vest' (0 = off). "
+                        "Real video: removed 2 false alarms of 20, no change on the 38-alert test video")
     p.add_argument("--ignore-weak-vests", action="store_true",
                    help="old behaviour: a low-score vest box is no evidence at all, so an inferred "
                         "'no vest' can win (on a real video: 5 more alerts, all false)")
@@ -400,7 +406,8 @@ def main():
             max_frames=a.max_frames, show=a.show, keyframe_every=a.keyframe_every, safety=a.safety,
             min_ppe_width=a.min_ppe_width, hazards=a.hazards, near_factor=a.near_factor,
             only_moving=a.only_moving, cone_keep_out=tuple(a.cone_keep_out),
-            infer_helmet=a.helmet_inference, weak_vest_counts=not a.ignore_weak_vests)
+            infer_helmet=a.helmet_inference, weak_vest_counts=not a.ignore_weak_vests,
+            top_cut_frac=a.top_cut)
     print(json.dumps(s, indent=2))
 
 

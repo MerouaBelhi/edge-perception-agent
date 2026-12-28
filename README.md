@@ -4,7 +4,7 @@
 
 ![results on real construction video](assets/results_panel.jpg)
 
-*Released model on frames of the real construction test video (none of it was trained on), checking hard hat and vest per tracked worker. Top left: caps and a head scarf are not hard hats (`not a hard hat`), and no vest. Top right: one worker with hard hat and vest (green), the other without a vest, which raises a violation once it has lasted about 1 s (red banner). Bottom left: hard hat and vest (green); the man in coveralls with reflective stripes has no high-visibility vest (red). Bottom right: both workers `OK`; a distant person is grey `?` (too small to judge), not alarmed. Green: everything required is worn. Red: what is missing. Grey `?`: cannot be judged. Frames from [Pexels](https://www.pexels.com/license/) videos by Giovanni Franco ([18689366](https://www.pexels.com/video/18689366/)), Usman AbdulrasheedGambo ([32245123](https://www.pexels.com/video/32245123/)) and Mikael Blomkvist ([8964768](https://www.pexels.com/video/8964768/), [8965526](https://www.pexels.com/video/8965526/)); boxes and labels drawn by this project.*
+*Released model on frames of the real construction test video (none of it was trained on), checking hard hat and vest per tracked worker. Top left: caps and a head scarf are not hard hats (`not a hard hat`), and no vest. Top right: one worker with hard hat and vest (green), the other without a vest, which raises a violation once it has lasted about 1 s (red banner). Bottom left: hard hat and vest (green); the man in coveralls with reflective stripes has no high-visibility vest (red). Bottom right: both workers `OK`; a distant person is grey `?` (too small to judge), not alarmed. Green: everything required is worn. Red: what is missing. Grey `?`: cannot be judged. Frames from [Pexels](https://www.pexels.com/license/) videos by Giovanni Franco ([18689366](https://www.pexels.com/video/18689366/)), Usman AbdulrasheedGambo ([32245123](https://www.pexels.com/video/32245123/)) and Mikael Blomkvist ([8964768](https://www.pexels.com/video/8964768/), [8965526](https://www.pexels.com/video/8965526/)); boxes and labels drawn by this project, faces blurred.*
 
 | Part | What is implemented |
 |---|---|
@@ -14,9 +14,10 @@
 | **Tracking and zones** | ByteTrack IDs, polygon zones that each list the PPE they require, one alert per incident, evidence crops, JSON logs |
 | **Evaluation** | Per-worker evaluation (not only mAP), an external dataset with a held-out part, before / after per image, a control training run |
 | **Edge deployment** | ONNX export, hand-written pre/post-processing and NMS in Python and C++, static INT8 quantization (1.8× faster, 3.3× smaller; measured, and not released for the current model because it adds false alarms), FastAPI service in Docker without PyTorch |
-| **Web platform** | Upload any video in the browser, get the annotated video, the violations and their evidence (Gradio) |
+| **Web platform** | Upload any video in the browser, get an operator console (incident feed, per-worker decision over time) or the annotated video, the violations and their evidence (Gradio) |
 | **Scene agent** | LLM with tool calling over the tracker logs + a VLM that can check a violation's evidence crop; runs locally with Ollama |
-| **Quality** | 98 unit tests (detector post-processing, rules, hazards, zones, REST API, agent, dataset scripts), GitHub Actions CI |
+| **Privacy** | Faces blurred below the headwear (hard hats stay visible) in the platform's videos and evidence crops, including people the run did not track |
+| **Quality** | 109 unit tests (detector post-processing, rules, hazards, zones, REST API, agent, dataset scripts, video rendering), GitHub Actions CI |
 
 ---
 
@@ -279,6 +280,13 @@ python app/web_app.py --port 6123   # on a remote server, through ssh -L 6123:lo
 
 A page in the browser where any video can be dropped: it runs the full video pipeline (detection, tracking, per-worker decisions with temporal voting, hazards) with one zone covering the whole frame, requiring the items ticked in the form. It returns the annotated video, a table of violations (when, which worker, which rule, and whether the item was detected missing or inferred from a visible body part), the evidence crop of each violation, a summary and the run's JSON files. The length analysed is set in *Settings* (20 s by default, at most 120 s) so that a run on a CPU takes a few minutes; on a CPU, tracking included, expect roughly 5 frames per second (measured on 1080p and 720p clips with the previous release, same network). Checked on clips no model had seen: workers in Canadian-style vests (a dark vest with a reflective X, absent from the training data) were recognised; one false "non-work headwear" alert came from a broom carried next to a dark hard hat, seen from behind.
 
+The result is shown by default as an **operator console**: the video with the same labels as above, a feed of incidents with the worker's crop and how each decision was reached, live counts (in view, OK, alert, `?`), and *decision over time*, which draws for every worker in view his helmet and vest decision over the last 6 s with a marker where the alert was raised, so it is visible that a problem has to hold for about 1 s before an alert. *Result view: Annotated video* gives the plain annotated video instead. **Blur faces** (on by default) blurs every face below the headwear, so hard hats and caps stay visible: the face zone of every tracked worker, plus every person found by a second, generic detector (YOLOv8n COCO, threshold 0.15) used only for privacy, which also catches people the PPE run did not track (behind a wall, far away). It applies to the video and to the evidence crops. The console only re-draws the run's own decisions; the same drawing works on any run folder from the command line:
+
+```bash
+python scripts/render_dashboard.py results/site_run --out results/site_run/console.mp4
+python scripts/render_dashboard.py results/site_run --out demo.mp4 --segments 16.2-27.8,57.8-66
+```
+
 ### C++ inference engine
 
 ```bash
@@ -342,6 +350,8 @@ The released model is the fifth generation. The earlier steps are kept here beca
 
 **8. Evidence the rules threw away.** `scripts/probe_frames.py` on the remaining false alerts showed that the model **did see the orange vests, at scores 0.3–0.7**. Below 0.6 a vest was ignored, so the frames that remained were the ones where it was missed, and "no vest" won the vote. A weak vest now counts against an inferred "no vest", still without making the worker `OK`: 5 alerts removed on the video, all false, none added. Single images are unchanged (a weak vest already gave `?`). The same review showed that on video every inferred "no hard hat" was false, so on video a missing hard hat now needs a detected bare head or cap (test split, single images: inference stays on; turned off it would lose 2 of 40 bare heads).
 
+**9. Workers cut by the top edge of the frame.** Three new Pexels clips (videos 10810476 and 10294766 by This Viktọ, 6684690 by Casey Whalen) gave 3 new alerts: one plausible, two false, both on a worker whose head or torso was outside the top of the frame (a partial head read as bare, a vest inferred missing from the legs). On video, a person box starting within 3 % of the frame height from the top now gets no "no hard hat" and no inferred "no vest" (`--top-cut`, 0 = off); a seen hard hat or vest still counts. Same model, same settings, with and without the rule (`experiments/top_cut.sh`, `scripts/compare_runs.py`): on the new clips 20 → 18 alerts, the 2 removed are the 2 false ones; on the 105-second test video 38 → 38, nothing removed or added (the same at 6 %).
+
 ---
 
 ## Data and licenses
@@ -354,8 +364,10 @@ The released model is the fifth generation. The earlier steps are kept here beca
 | [Safety Helmet and Reflective Jacket](https://www.kaggle.com/datasets/niravnaik/safety-helmet-and-reflective-jacket) (Kaggle, niravnaik) | Apache 2.0 | training (helmet and vest labels) + 1,575 held-out test images |
 | [Construction-PPE](https://docs.ultralytics.com/datasets/detect/construction-ppe/) (Ultralytics) | AGPL-3.0 | first model only (`ppe3`), not the released one |
 | Eight construction clips from [Pexels](https://www.pexels.com/license/) (videos 19832492, 19832481, 18689366, 13921039, 32245123, 8964768, 19832500, 8965526) | Pexels license | evaluation only, not trained on; four annotated frames shown in the first figure, the videos themselves not redistributed |
+| Three more construction clips from [Pexels](https://www.pexels.com/license/) (videos 10810476 and 10294766 by This Viktọ, 6684690 by Casey Whalen) | Pexels license | evaluation only (*Development history*, step 9), not trained on, not redistributed |
+| [YOLOv8n](https://github.com/ultralytics/ultralytics) COCO weights (Ultralytics) | AGPL-3.0 | privacy pass only: finds people to blur, takes no safety decision |
 
-The only photographs shown in this README are frames of the Pexels test videos, whose license allows them to be shown and modified; the boxes and labels on them are drawn by this project. No image of the training or test datasets is redistributed here. The training plots are produced by this project.
+The only photographs shown in this README are frames of the Pexels test videos, whose license allows them to be shown and modified; the boxes and labels on them are drawn by this project, and faces are blurred. No image of the training or test datasets is redistributed here. The training plots are produced by this project.
 
 Training uses [Ultralytics YOLOv8](https://github.com/ultralytics/ultralytics) (AGPL-3.0), so this project, including the released models, is distributed under the same license.
 
@@ -374,7 +386,7 @@ src/epa/
   scene_store.py     query layer over a run (the agent's tools)
   llm.py             OpenAI-compatible client (chat with tools, vision)
   api.py             FastAPI service
-app/web_app.py       web platform (Gradio): upload a video, get the analysed video, violations and evidence
+app/web_app.py       web platform (Gradio): upload a video, get the analysed video (console or annotated), violations and evidence
 cpp/main.cpp         C++ inference engine (ONNX Runtime C++ API + OpenCV)
 configs/             zones and the PPE each zone requires
 scripts/
@@ -395,9 +407,12 @@ scripts/
   collect_assets.py       copy README figures and tables out of runs/ (git-ignored)
   export_onnx.py, quantize_int8.py, compare_int8.py, benchmark.py, latency_onnx.py
   ppe_scores.py           scores of every PPE box in an image (used to find the vest threshold)
+  compare_runs.py         alerts removed / added between two runs of the same video (rule experiments)
   make_panel.py, find_panel_sources.py   README figures
+  render_dashboard.py     re-draws a run as an operator console (incident feed, decision over time)
   concat_videos.py, to_h264.py, make_gif.py, zone_helper.py   video and zone utilities
 tests/               unit tests (pytest)
+experiments/         scripts that reproduce the rule experiments (top_cut.sh)
 docs/training/       per-epoch tables and evaluation results
 ```
 
@@ -407,6 +422,7 @@ docs/training/       per-epoch tables and evaluation results
 
 - [ ] An INT8 model without extra false alarms (mixed precision or quantization-aware training)
 - [ ] Workers very close to the camera or half hidden: video frames of these cases in training
+- [ ] Fewer repeated alerts for one worker when the tracker gives him a new ID (re-identification)
 - [ ] Benchmarks on ARM (Raspberry Pi / Jetson) and with TensorRT
 - [ ] Zone logic, safety rules and tracking in the C++ engine
 - [ ] Ground-plane calibration (homography) for distances in metres
