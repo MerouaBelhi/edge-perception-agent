@@ -77,6 +77,7 @@ class SafetyConfig:
                                         # default in epa.pipeline. On real video it removed the 2 false
                                         # alarms of 20 on a new clip set (workers cut by the top edge) and
                                         # changed none of the 38 alerts of the test video (0.03 and 0.06)
+    vote_reset_gap_s: float | None = 1.0  # votes of a worker unseen longer than this are cleared
     rearm_helmet_s: float = 2.0         # an item must be worn this long to re-arm an alert: a
                                         # shorter run is usually another worker's PPE behind
     reid_window_s: float = 3.0          # duplicate-alert guard: a violating track that vanished
@@ -491,6 +492,13 @@ class SafetyMonitor:
         for p in persons:
             tid = p["track_id"]
             st = self._state(tid)
+            if (cfg.vote_reset_gap_s is not None and st.last_t >= 0
+                    and t - st.last_t > cfg.vote_reset_gap_s):
+                # back after a gap (occlusion, tracker kept the ID): what was seen before the gap
+                # must not decide now, e.g. a hard hat put on while hidden
+                st.votes.clear()
+                st.vest_votes.clear()
+                st.mask_votes.clear()
             st.last_box, st.last_t = p["box"], t
 
             vote = head.get(tid)

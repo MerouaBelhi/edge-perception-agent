@@ -20,6 +20,8 @@
 #include <array>
 #include <memory>
 #include <cstring>
+#include <stdexcept>
+#include <string>
 #include <chrono>
 #include <cstdio>
 #include <iostream>
@@ -103,7 +105,26 @@ public:
                 i = j + 1;
             }
         }
-        if (names_.empty()) names_ = kCoco;
+        // Number of classes from the output (1, 4 + classes, anchors); COCO names are assumed
+        // only for an 80-class model: a custom model without names is refused, not misread.
+        // (the TypeInfo objects must outlive the views taken from them)
+        Ort::TypeInfo in_type = session_->GetInputTypeInfo(0);
+        Ort::TypeInfo out_type = session_->GetOutputTypeInfo(0);
+        auto out_info = out_type.GetTensorTypeAndShapeInfo();
+        if (out_info.GetElementType() != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT ||
+            in_type.GetTensorTypeAndShapeInfo().GetElementType() != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT)
+            throw std::runtime_error("expected float32 input and output tensors");
+        auto out_shape = out_info.GetShape();
+        const int64_t nc = (out_shape.size() == 3 && out_shape[1] > 4) ? out_shape[1] - 4 : -1;
+        if (names_.empty()) {
+            if (nc != static_cast<int64_t>(kCoco.size()))
+                throw std::runtime_error("model has no class names and " + std::to_string(nc) +
+                                         " classes: cannot assume COCO");
+            names_ = kCoco;
+        } else if (nc > 0 && static_cast<int64_t>(names_.size()) != nc) {
+            throw std::runtime_error(std::to_string(names_.size()) + " class names for " +
+                                     std::to_string(nc) + " classes");
+        }
     }
 
     int input_size() const { return size_; }
@@ -132,6 +153,8 @@ public:
 
         auto t2 = Clock::now();
         auto shape = outputs[0].GetTensorTypeAndShapeInfo().GetShape();   // (1, 84, 8400)
+        if (shape.size() != 3 || shape[0] != 1 || shape[1] <= 4 || shape[2] <= 0)
+            throw std::runtime_error("unexpected output shape: expected (1, 4 + classes, anchors)");
         const int rows = static_cast<int>(shape[1]);     // 4 + num_classes
         const int anchors = static_cast<int>(shape[2]);  // 8400
         float* out_data = outputs[0].GetTensorMutableData<float>();
@@ -216,7 +239,7 @@ bool is_image(const std::string& p) {
 
 }  // namespace
 
-int main(int argc, char** argv) {
+static int run(int argc, char** argv) {
     if (argc < 3) {
         std::cerr << "Usage: " << argv[0]
                   << " <model.onnx> <image|video|cam_index> [out_path] [conf=0.3] [iou=0.45]\n";
@@ -286,4 +309,13 @@ int main(int argc, char** argv) {
                 mean, lat[lat.size() / 2], lat[static_cast<size_t>(lat.size() * 0.95)],
                 1000.0 / mean);
     return 0;
+}
+
+int main(int argc, char** argv) {
+    try {
+        return run(argc, argv);
+    } catch (const std::exception& e) {        // bad model, wrong tensor type/shape, ORT error
+        std::cerr << "error: " << e.what() << "\n";
+        return 1;
+    }
 }

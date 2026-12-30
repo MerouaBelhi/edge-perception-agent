@@ -14,3 +14,23 @@ jobs:
         run: pip install numpy pytest "httpx<0.29" opencv-python-headless onnxruntime pyyaml "fastapi>=0.110,<0.116" python-multipart pillow
       - name: Unit tests
         run: PYTHONPATH=src pytest -q tests
+
+  cpp:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install OpenCV and ONNX Runtime
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q libopencv-dev
+          curl -sSL https://github.com/microsoft/onnxruntime/releases/download/v1.20.1/onnxruntime-linux-x64-1.20.1.tgz | tar xz
+      - name: Build the C++ engine
+        run: |
+          cmake -S cpp -B cpp/build -DONNXRUNTIME_DIR=$PWD/onnxruntime-linux-x64-1.20.1
+          cmake --build cpp/build -j2
+      - name: Fails cleanly on a missing model
+        run: |
+          set +e
+          LD_LIBRARY_PATH=$PWD/onnxruntime-linux-x64-1.20.1/lib ./cpp/build/epa_infer missing.onnx x.jpg 2> err.txt
+          code=$?
+          cat err.txt
+          test $code -eq 1 && grep -q "^error:" err.txt

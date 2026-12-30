@@ -67,6 +67,8 @@ def test_track_history(run_dir):
     h = SceneStore(run_dir).track_history(3)
     assert h["class"] == "car" and h["first_seen_t"] == 1.5
     assert [e["event"] for e in h["events"]] == ["enter"]
+    assert h["visible_s"] == round(h["frames_visible"] / 10, 2)          # fps_source 10
+    assert h["observed_span_s"] == round(h["last_seen_t"] - h["first_seen_t"], 2)
 
 
 # ------------------------------------------------------------- agent loop

@@ -179,7 +179,7 @@ def run(source: str, model_path: str, zones_path: str | None, out_dir: str,
         near_factor: float = 1.0, only_moving: bool = False,
         cone_keep_out: tuple = ("person",), progress=None,
         infer_helmet: bool = False, weak_vest_counts: bool = True,
-        top_cut_frac: float | None = 0.03) -> dict:
+        top_cut_frac: float | None = 0.03, vote_reset_gap_s: float | None = 1.0) -> dict:
     """progress: optional callable(frames_done, frames_total) called every 10 frames
     (used by the web app to show a progress bar).
     infer_helmet: also infer "no hard hat" from the absence of a helmet box (see --helmet-inference)."""
@@ -221,7 +221,8 @@ def run(source: str, model_path: str, zones_path: str | None, out_dir: str,
                                                     min_ppe_width=min_ppe_width,
                                                     infer_from_absence=infer_helmet,
                                                     weak_vest_counts=weak_vest_counts,
-                                                    top_cut_frac=top_cut_frac or None, frame_h=H),
+                                                    top_cut_frac=top_cut_frac or None, frame_h=H,
+                                                    vote_reset_gap_s=vote_reset_gap_s or None),
                                 evidence_dir=out / "evidence")
         if not monitor.zones:
             print('warning: no zone has "requires": ["helmet"] or ["vest"], no violation can be raised')
@@ -254,82 +255,84 @@ def run(source: str, model_path: str, zones_path: str | None, out_dir: str,
     frame_idx = 0
     n_events = 0
 
-    while True:
-        ok, frame = cap.read()
-        if not ok or (max_frames and frame_idx >= max_frames):
-            break
-        t0 = time.perf_counter()
-        res = model.track(frame, persist=True, tracker=tracker, conf=conf, imgsz=imgsz,
-                          classes=classes, verbose=False)[0]
-        tracks = results_to_tracks(res, names)
-        dt = time.perf_counter() - t0
-        latencies.append(dt * 1e3)
-        fps_ema = (1.0 / dt) if fps_ema == 0 else 0.9 * fps_ema + 0.1 * (1.0 / dt)
-
-        t_sec = frame_idx / src_fps
-        for tr in tracks:
-            track_classes[tr["track_id"]] = tr["cls_name"]
-            ax, ay = anchor_point(tr["box"])
-            trails.setdefault(tr["track_id"], []).append((int(ax), int(ay)))
-            trails[tr["track_id"]] = trails[tr["track_id"]][-30:]
-        frame_events = []
-        for z in zones:
-            for ev in z.update(frame_idx, t_sec, tracks):
-                events_f.write(dumps(ev) + "\n")
-                frame_events.append(ev)
-                n_events += 1
-        new_v = monitor.update(frame_idx, t_sec, tracks, frame) if monitor else []
-        new_v += hazard_mon.update(frame_idx, t_sec, tracks, frame) if hazard_mon else []
-        for v in new_v:
-            violations_f.write(dumps(v) + "\n")
-            frame_events.append(v)
-            alert_until = t_sec + 2.0
-            alert_text = alert_message(v)
-        tracks_f.write(dumps({
-            "frame": frame_idx, "t": round(t_sec, 3),
-            "tracks": [{"id": tr["track_id"], "class": tr["cls_name"],
-                        "score": round(tr["score"], 3),
-                        "box": [round(v, 1) for v in tr["box"]],
-                        **({"ppe": tr["ppe"]} if "ppe" in tr else {}),
-                        **{k: tr[k] for k in ("vest", "mask", "hazard", "near_machine", "moving")
-                           if k in tr}} for tr in tracks],
-            "occupancy": {z.name: z.occupancy for z in zones},
-        }) + "\n")
-
-        # Keyframes for the vision-language model: on every event + periodically
-        reason = None
-        if frame_events:
-            reason = "event"
-        elif t_sec >= next_kf_t:
-            reason = "periodic"
-        if reason:
-            name = f"frame_{frame_idx:06d}.jpg"
-            cv2.imwrite(str(kf_dir / name), frame, [cv2.IMWRITE_JPEG_QUALITY, 85])
-            keyframes.append({"frame": frame_idx, "t": round(t_sec, 3), "file": name,
-                              "reason": reason})
-            if reason == "periodic":
-                next_kf_t = t_sec + keyframe_every
-
-        vis = draw(frame, tracks, zones, fps_ema, trails,
-                   alert=alert_text if t_sec <= alert_until else None,
-                   n_violations=(len(monitor.violations) if monitor else
-                                 len(hazard_mon.violations) if hazard_mon else None),
-                   hull=hazard_mon.hull if hazard_mon else None)
-        writer.write(vis)
-        if show:
-            cv2.imshow("Edge Perception Agent", vis)
-            if cv2.waitKey(1) & 0xFF == ord("q"):
+    # closed whatever happens: a crash mid-video still leaves readable files behind
+    try:
+        while True:
+            ok, frame = cap.read()
+            if not ok or (max_frames and frame_idx >= max_frames):
                 break
-        frame_idx += 1
-        if progress and frame_idx % 10 == 0:
-            progress(frame_idx, n_total)
+            t0 = time.perf_counter()
+            res = model.track(frame, persist=True, tracker=tracker, conf=conf, imgsz=imgsz,
+                              classes=classes, verbose=False)[0]
+            tracks = results_to_tracks(res, names)
+            dt = time.perf_counter() - t0
+            latencies.append(dt * 1e3)
+            fps_ema = (1.0 / dt) if fps_ema == 0 else 0.9 * fps_ema + 0.1 * (1.0 / dt)
 
-    cap.release()
-    writer.release()
-    events_f.close()
-    tracks_f.close()
-    if violations_f:
-        violations_f.close()
+            t_sec = frame_idx / src_fps
+            for tr in tracks:
+                track_classes[tr["track_id"]] = tr["cls_name"]
+                ax, ay = anchor_point(tr["box"])
+                trails.setdefault(tr["track_id"], []).append((int(ax), int(ay)))
+                trails[tr["track_id"]] = trails[tr["track_id"]][-30:]
+            frame_events = []
+            for z in zones:
+                for ev in z.update(frame_idx, t_sec, tracks):
+                    events_f.write(dumps(ev) + "\n")
+                    frame_events.append(ev)
+                    n_events += 1
+            new_v = monitor.update(frame_idx, t_sec, tracks, frame) if monitor else []
+            new_v += hazard_mon.update(frame_idx, t_sec, tracks, frame) if hazard_mon else []
+            for v in new_v:
+                violations_f.write(dumps(v) + "\n")
+                frame_events.append(v)
+                alert_until = t_sec + 2.0
+                alert_text = alert_message(v)
+            tracks_f.write(dumps({
+                "frame": frame_idx, "t": round(t_sec, 3),
+                "tracks": [{"id": tr["track_id"], "class": tr["cls_name"],
+                            "score": round(tr["score"], 3),
+                            "box": [round(v, 1) for v in tr["box"]],
+                            **({"ppe": tr["ppe"]} if "ppe" in tr else {}),
+                            **{k: tr[k] for k in ("vest", "mask", "hazard", "near_machine", "moving")
+                               if k in tr}} for tr in tracks],
+                "occupancy": {z.name: z.occupancy for z in zones},
+            }) + "\n")
+
+            # Keyframes for the vision-language model: on every event + periodically
+            reason = None
+            if frame_events:
+                reason = "event"
+            elif t_sec >= next_kf_t:
+                reason = "periodic"
+            if reason:
+                name = f"frame_{frame_idx:06d}.jpg"
+                cv2.imwrite(str(kf_dir / name), frame, [cv2.IMWRITE_JPEG_QUALITY, 85])
+                keyframes.append({"frame": frame_idx, "t": round(t_sec, 3), "file": name,
+                                  "reason": reason})
+                if reason == "periodic":
+                    next_kf_t = t_sec + keyframe_every
+
+            vis = draw(frame, tracks, zones, fps_ema, trails,
+                       alert=alert_text if t_sec <= alert_until else None,
+                       n_violations=(len(monitor.violations) if monitor else
+                                     len(hazard_mon.violations) if hazard_mon else None),
+                       hull=hazard_mon.hull if hazard_mon else None)
+            writer.write(vis)
+            if show:
+                cv2.imshow("Edge Perception Agent", vis)
+                if cv2.waitKey(1) & 0xFF == ord("q"):
+                    break
+            frame_idx += 1
+            if progress and frame_idx % 10 == 0:
+                progress(frame_idx, n_total)
+    finally:
+        cap.release()
+        writer.release()
+        events_f.close()
+        tracks_f.close()
+        if violations_f:
+            violations_f.close()
     (kf_dir / "index.json").write_text(dumps(keyframes, indent=1))
     if show:
         cv2.destroyAllWindows()
@@ -398,6 +401,8 @@ def main():
                    help="person boxes starting within this fraction of the frame height from the top "
                         "are cut by the edge: no 'no hard hat' and no inferred 'no vest' (0 = off). "
                         "Real video: removed 2 false alarms of 20, no change on the 38-alert test video")
+    p.add_argument("--vote-reset-gap", type=float, default=1.0,
+                   help="clear a worker's votes when he was unseen longer than this (s); 0 = off")
     p.add_argument("--ignore-weak-vests", action="store_true",
                    help="old behaviour: a low-score vest box is no evidence at all, so an inferred "
                         "'no vest' can win (on a real video: 5 more alerts, all false)")
@@ -407,7 +412,7 @@ def main():
             min_ppe_width=a.min_ppe_width, hazards=a.hazards, near_factor=a.near_factor,
             only_moving=a.only_moving, cone_keep_out=tuple(a.cone_keep_out),
             infer_helmet=a.helmet_inference, weak_vest_counts=not a.ignore_weak_vests,
-            top_cut_frac=a.top_cut)
+            top_cut_frac=a.top_cut, vote_reset_gap_s=a.vote_reset_gap)
     print(json.dumps(s, indent=2))
 
 

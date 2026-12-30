@@ -114,8 +114,13 @@ class SceneStore:
         if not seen:
             return {"error": f"track {track_id} not found"}
         cls = next(tr["class"] for f in self.frames for tr in f["tracks"] if tr["id"] == track_id)
+        fps = self.summary.get("fps_source")
         return {"track_id": track_id, "class": cls, "first_seen_t": seen[0],
-                "last_seen_t": seen[-1], "visible_s": round(seen[-1] - seen[0], 2),
+                "last_seen_t": seen[-1],
+                # first-to-last span vs. time actually seen (frames seen / fps): they differ
+                # when the object was hidden in between
+                "observed_span_s": round(seen[-1] - seen[0], 2),
+                "visible_s": round(len(seen) / fps, 2) if fps else None,
                 "frames_visible": len(seen),
                 "events": [e for e in self.events if e["track_id"] == track_id]}
 

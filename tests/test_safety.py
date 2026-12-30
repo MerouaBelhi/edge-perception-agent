@@ -564,3 +564,30 @@ def test_top_cut_still_accepts_a_seen_helmet():
         p = {"track_id": 1, "cls_name": "person", "score": 0.9, "box": [35, 15, 85, 190]}
         step(z, mon, i, [p, _hat_on(p)])
     assert mon.violations == [] and mon._state(1).status == "helmet"
+
+
+# ---- votes are cleared when a worker comes back after a gap (same track id)
+def _gap_run(**cfg):
+    """No hard hat for 1.2 s, hidden for 1.5 s, back with a hard hat: status 3 frames after."""
+    z, mon = make(**cfg)
+    i = 0
+    for _ in range(12):
+        step(z, mon, i, [person(1, 60, 150), ppe("no_helmet", 60, 150)]); i += 1
+    i += 15                                               # 1.5 s unseen (FPS 10)
+    for _ in range(3):
+        step(z, mon, i, [person(1, 60, 150), ppe("helmet", 60, 150)]); i += 1
+    return mon.states[1].status
+
+
+def test_votes_from_before_a_gap_do_not_decide_after_it():
+    assert _gap_run() == "helmet"
+    assert _gap_run(vote_reset_gap_s=None) != "helmet"      # old behaviour: the bare head still counts
+
+
+def test_short_dropouts_keep_the_votes():
+    z, mon = make()
+    for i in range(12):
+        if i % 4 == 3:
+            continue                                      # one missed frame (0.1 s) now and then
+        step(z, mon, i, [person(1, 60, 150), ppe("no_helmet", 60, 150)])
+    assert mon.states[1].status == "no_helmet"

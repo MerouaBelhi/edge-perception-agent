@@ -47,6 +47,20 @@ def letterbox(img: np.ndarray, new_size: int = 640, color=(114, 114, 114)):
     return out, scale, pad_x, pad_y
 
 
+def resolve_class_names(names: list[str] | None, nc: int | None, model_path: str = "") -> list[str]:
+    """Class names given or read from the model; COCO only for an 80-class model without names.
+    A custom model without names must not be read with COCO names: class 1 of a PPE model
+    would silently become "bicycle"."""
+    if names is None:
+        if nc == len(COCO_CLASSES):
+            return list(COCO_CLASSES)
+        raise ValueError(f"{model_path}: the model carries no class names and has {nc} classes, "
+                         "so they cannot be guessed; pass class_names=[...] (in the model's order)")
+    if nc is not None and len(names) != nc:
+        raise ValueError(f"{model_path}: {len(names)} class names for a model with {nc} classes")
+    return list(names)
+
+
 class OnnxYoloDetector:
     def __init__(self, model_path: str, conf_thres: float = 0.25, iou_thres: float = 0.45,
                  class_names: list[str] | None = None, num_threads: int | None = None,
@@ -69,7 +83,9 @@ class OnnxYoloDetector:
         self.input_size = int(inp.shape[2]) if isinstance(inp.shape[2], int) else 640
         self.conf_thres = conf_thres
         self.iou_thres = iou_thres
-        self.class_names = class_names or self._names_from_metadata() or COCO_CLASSES
+        out_shape = self.session.get_outputs()[0].shape          # (1, 4 + classes, anchors)
+        nc = out_shape[1] - 4 if len(out_shape) == 3 and isinstance(out_shape[1], int) else None
+        self.class_names = resolve_class_names(class_names or self._names_from_metadata(), nc, model_path)
         self.last_timing: dict[str, float] = {}
 
     def _names_from_metadata(self) -> list[str] | None:
@@ -91,14 +107,15 @@ class OnnxYoloDetector:
         return blob, scale, px, py
 
     def postprocess(self, output: np.ndarray, scale: float, px: int, py: int,
-                    frame_shape) -> list[dict]:
+                    frame_shape, conf: float | None = None) -> list[dict]:
+        conf = self.conf_thres if conf is None else conf
         preds = output[0].T                       # (anchors, 4 + classes), e.g. (8400, 84) at 640 px
         boxes_cxcywh = preds[:, :4]
         scores_all = preds[:, 4:]
         cls_ids = scores_all.argmax(axis=1)
         scores = scores_all[np.arange(len(cls_ids)), cls_ids]
 
-        keep = scores > self.conf_thres
+        keep = scores > conf
         if not keep.any():
             return []
         boxes_cxcywh, scores, cls_ids = boxes_cxcywh[keep], scores[keep], cls_ids[keep]
@@ -118,7 +135,7 @@ class OnnxYoloDetector:
         # 4096 px let classes overlap (and suppress each other) on photos wider than that.
         offset = cls_ids.astype(np.float32) * float(max(H, W) + 1)
         nms_boxes = np.stack([x1 + offset, y1, x2 - x1, y2 - y1], axis=1).tolist()
-        idx = cv2.dnn.NMSBoxes(nms_boxes, scores.tolist(), self.conf_thres, self.iou_thres)
+        idx = cv2.dnn.NMSBoxes(nms_boxes, scores.tolist(), conf, self.iou_thres)
         idx = np.array(idx).flatten() if len(idx) else []
 
         dets = []
@@ -132,14 +149,18 @@ class OnnxYoloDetector:
             })
         return dets
 
-    def __call__(self, frame_bgr: np.ndarray) -> list[dict]:
+    def detect(self, frame_bgr: np.ndarray, conf: float | None = None) -> tuple[list[dict], dict]:
+        """Detections and per-stage timing for one frame. Changes no attribute of the detector,
+        so one detector can serve concurrent requests with different thresholds."""
         t0 = time.perf_counter()
         blob, scale, px, py = self.preprocess(frame_bgr)
         t1 = time.perf_counter()
         out = self.session.run(None, {self.input_name: blob})[0]
         t2 = time.perf_counter()
-        dets = self.postprocess(out, scale, px, py, frame_bgr.shape)
+        dets = self.postprocess(out, scale, px, py, frame_bgr.shape, conf)
         t3 = time.perf_counter()
-        self.last_timing = {"pre_ms": (t1 - t0) * 1e3, "infer_ms": (t2 - t1) * 1e3,
-                            "post_ms": (t3 - t2) * 1e3}
+        return dets, {"pre_ms": (t1 - t0) * 1e3, "infer_ms": (t2 - t1) * 1e3, "post_ms": (t3 - t2) * 1e3}
+
+    def __call__(self, frame_bgr: np.ndarray) -> list[dict]:
+        dets, self.last_timing = self.detect(frame_bgr)
         return dets

@@ -71,7 +71,8 @@ TOOLS = [
           "All tracked objects visible at time t, with IDs, classes and boxes.",
           {"t": {"type": "number"}}, ["t"]),
     _tool("track_history",
-          "When one tracked object was first and last seen, and its zone events.",
+          "When one tracked object was first and last seen, how long it was actually visible "
+          "(visible_s; observed_span_s is first-to-last and includes time hidden), and its zone events.",
           {"track_id": {"type": "integer"}}, ["track_id"]),
     _tool("list_violations",
           "Safety violations (missing hard hat / vest / mask, machine proximity, coned-off area entry), "

@@ -17,7 +17,7 @@
 | **Web platform** | Upload any video in the browser, get an operator console (incident feed, per-worker decision over time) or the annotated video, the violations and their evidence (Gradio) |
 | **Scene agent** | LLM with tool calling over the tracker logs + a VLM that can check a violation's evidence crop; runs locally with Ollama |
 | **Privacy** | Faces blurred below the headwear (hard hats stay visible) in the platform's videos and evidence crops, including people the run did not track |
-| **Quality** | 109 unit tests (detector post-processing, rules, hazards, zones, REST API, agent, dataset scripts, video rendering), GitHub Actions CI |
+| **Quality** | 118 unit tests (detector post-processing, rules, hazards, zones, REST API incl. concurrent requests, agent, dataset scripts, video rendering), C++ build in CI, Python ⇄ C++ parity check |
 
 ---
 
@@ -34,7 +34,7 @@ A 105-second test video joined from eight real construction clips ([Pexels](http
 | Previous release (`site11hh_v2`, previous rules) | 69 | 40 | 27 | 2 | 58 % |
 | **`site11hhrj2v` + current rules** | **38** | **30** | **5** | **3** | **79 %** |
 
-Of the 5 false alerts, 2 are "too close to a machine" at a parked crane; on hard hat and vest alone, **3 of 36 alerts are false (27 before)**. The three left are orange vests on workers very close to the camera and partly hidden (behind a plank, inside a trench, bent over). Fewer alerts also means fewer true ones (40 → 30): some came twice for the same worker before, but the drop was not split between duplicates and lost workers, so it is reported as it is.
+Since this review, step 10 below removed one more alert (38 → 37), whose evidence image shows a worker wearing a hard hat. Of the 5 false alerts above, 2 are "too close to a machine" at a parked crane; on hard hat and vest alone, **3 of 36 alerts are false (27 before)**. The three left are orange vests on workers very close to the camera and partly hidden (behind a plank, inside a trench, bent over). Fewer alerts also means fewer true ones (40 → 30): some came twice for the same worker before, but the drop was not split between duplicates and lost workers, so it is reported as it is.
 
 ### On still images
 
@@ -297,7 +297,13 @@ cmake -S cpp -B cpp/build && cmake --build cpp/build -j
 ./cpp/build/epa_infer models/site11hhrj2v.onnx path/to/site.mp4 results/cpp_site.mp4
 ```
 
-The engine reads the input size and class names from the ONNX file, so the same binary runs any of the models. Windows (Visual Studio 2022): install the *Desktop development with C++* workload, OpenCV and ONNX Runtime, then `cmake -S cpp -B cpp/build -DOpenCV_DIR=C:/opencv/build -DONNXRUNTIME_DIR=C:/onnxruntime/<version>` and `cmake --build cpp/build --config Release`. The build copies `onnxruntime.dll` next to the `.exe`, because Windows ships an older one in System32 that would otherwise be loaded and fail.
+The engine reads the input size and class names from the ONNX file, so the same binary runs any of the models. It checks the tensor types (float32) and the output shape, and refuses a model without class names unless it has exactly the 80 COCO classes (same rule in Python): a custom model read with COCO names would silently turn class 1 into "bicycle".
+
+**Python and C++ give the same detections** (`scripts/parity_cpp.py`): on 12 images (COCO `yolov8n`, conf 0.3), 23 of 23 detections matched one to one, none missing on either side, boxes within 1 px (the binary prints integer corners) and scores within 0.005 (printed with 2 decimals).
+
+```bash
+python scripts/parity_cpp.py --bin cpp/build/epa_infer --model models/site11hhrj2v.onnx path/to/*.jpg
+``` Windows (Visual Studio 2022): install the *Desktop development with C++* workload, OpenCV and ONNX Runtime, then `cmake -S cpp -B cpp/build -DOpenCV_DIR=C:/opencv/build -DONNXRUNTIME_DIR=C:/onnxruntime/<version>` and `cmake --build cpp/build --config Release`. The build copies `onnxruntime.dll` next to the `.exe`, because Windows ships an older one in System32 that would otherwise be loaded and fail.
 
 ### REST API (Docker)
 
@@ -312,6 +318,8 @@ curl -F file=@path/to/site.jpg "localhost:8000/detect/annotated?view=boxes" -o b
 ```
 
 `/detect` returns JSON: one entry per worker with the decision (`hard_hat`, `vest`, and a label such as `OK`, `no vest`, `? vest`), plus every raw detection and the time per stage. `/detect/annotated` returns the image with each worker's decision drawn, the same single-image rules as `scripts/detect_images.py` (`view=boxes`: the raw detector boxes instead). Tracking, voting over time and zones need a video, so they stay in the video pipeline. Open `http://localhost:8000` for interactive docs where an image can be sent from the browser.
+
+The endpoints run in FastAPI's thread pool, so inference does not block the server, and the threshold is passed to each inference call rather than set on the shared detector, so concurrent requests with different `conf` values never mix (tested with 24 concurrent requests). Uploads above 20 MB or images with a side above 8000 px are refused with 413 (`EPA_MAX_UPLOAD_MB`, `EPA_MAX_SIDE_PX`). The service has no authentication or rate limiting: for use beyond a local network, put it behind a gateway that provides them.
 
 ---
 
@@ -351,6 +359,8 @@ The released model is the fifth generation. The earlier steps are kept here beca
 **8. Evidence the rules threw away.** `scripts/probe_frames.py` on the remaining false alerts showed that the model **did see the orange vests, at scores 0.3–0.7**. Below 0.6 a vest was ignored, so the frames that remained were the ones where it was missed, and "no vest" won the vote. A weak vest now counts against an inferred "no vest", still without making the worker `OK`: 5 alerts removed on the video, all false, none added. Single images are unchanged (a weak vest already gave `?`). The same review showed that on video every inferred "no hard hat" was false, so on video a missing hard hat now needs a detected bare head or cap (test split, single images: inference stays on; turned off it would lose 2 of 40 bare heads).
 
 **9. Workers cut by the top edge of the frame.** Three new Pexels clips (videos 10810476 and 10294766 by This Viktọ, 6684690 by Casey Whalen) gave 3 new alerts: one plausible, two false, both on a worker whose head or torso was outside the top of the frame (a partial head read as bare, a vest inferred missing from the legs). On video, a person box starting within 3 % of the frame height from the top now gets no "no hard hat" and no inferred "no vest" (`--top-cut`, 0 = off); a seen hard hat or vest still counts. Same model, same settings, with and without the rule (`experiments/top_cut.sh`, `scripts/compare_runs.py`): on the new clips 20 → 18 alerts, the 2 removed are the 2 false ones; on the 105-second test video 38 → 38, nothing removed or added (the same at 6 %).
+
+**10. A worker hidden in a crowd and back with another person's votes.** An outside code review pointed out that a worker's votes were kept when he disappeared and came back under the same track ID. The tracker keeps an ID for about one second, so the gap is short, but in a crowd that is enough for the ID to move to another person. Votes are now cleared when a worker was unseen for more than 1 s (`--vote-reset-gap`, 0 = off). Same model, same settings, rule off vs on (`experiments/vote_gap.sh`): on the test video 38 → 37 alerts, nothing added; on the new clips 18 → 18. The removed alert (track 289, "no hard hat") is the case: its earlier evidence image shows a bare-headed worker carrying his hard hat, its alert image a different worker wearing one, after both had been hidden behind others. Neither run gives the bare-headed worker a hard-hat alert of his own.
 
 ---
 
@@ -408,11 +418,12 @@ scripts/
   export_onnx.py, quantize_int8.py, compare_int8.py, benchmark.py, latency_onnx.py
   ppe_scores.py           scores of every PPE box in an image (used to find the vest threshold)
   compare_runs.py         alerts removed / added between two runs of the same video (rule experiments)
+  parity_cpp.py           Python and C++ engines on the same images: same detections?
   make_panel.py, find_panel_sources.py   README figures
   render_dashboard.py     re-draws a run as an operator console (incident feed, decision over time)
   concat_videos.py, to_h264.py, make_gif.py, zone_helper.py   video and zone utilities
 tests/               unit tests (pytest)
-experiments/         scripts that reproduce the rule experiments (top_cut.sh)
+experiments/         scripts that reproduce the rule experiments (top_cut.sh, vote_gap.sh)
 docs/training/       per-epoch tables and evaluation results
 ```
 

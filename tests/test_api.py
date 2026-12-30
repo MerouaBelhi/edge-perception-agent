@@ -19,6 +19,12 @@ class FakeDetector:
     def __init__(self, *a, **k):
         pass
 
+    seen_conf: list = []
+
+    def detect(self, img, conf=None):
+        FakeDetector.seen_conf.append(conf)
+        return self(img), dict(self.last_timing)
+
     def __call__(self, img):
         return [{"cls_name": "person", "score": 0.9, "box": [100, 100, 200, 400]},
                 {"cls_name": "helmet", "score": 0.8, "box": [130, 90, 170, 125]},
@@ -61,3 +67,40 @@ def test_annotated_returns_a_jpeg(client, view):
 def test_root_redirects_to_docs(client):
     r = client.get("/", follow_redirects=False)
     assert r.status_code in (302, 307) and r.headers["location"] == "/docs"
+
+
+def test_threshold_is_passed_per_request_not_set_on_the_shared_detector(client):
+    import epa.api as api
+    FakeDetector.seen_conf.clear()
+    client.post("/detect?conf=0.7", files=_jpg())
+    client.post("/detect/annotated?conf=0.2", files=_jpg())
+    assert FakeDetector.seen_conf == [0.7, 0.2]
+    assert api.detector.conf_thres == 0.25          # never modified by a request
+
+
+def test_concurrent_requests_keep_their_own_threshold(client):
+    from concurrent.futures import ThreadPoolExecutor
+    FakeDetector.seen_conf.clear()
+    confs = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8] * 3
+    with ThreadPoolExecutor(8) as ex:
+        codes = list(ex.map(lambda c: client.post(f"/detect?conf={c}", files=_jpg()).status_code, confs))
+    assert codes == [200] * len(confs)
+    assert sorted(FakeDetector.seen_conf) == sorted(confs)
+
+
+def test_too_large_upload_is_refused(client, monkeypatch):
+    import epa.api as api
+    monkeypatch.setattr(api, "MAX_UPLOAD_BYTES", 1000)
+    r = client.post("/detect", files={"file": ("a.jpg", b"x" * 2000, "image/jpeg")})
+    assert r.status_code == 413
+
+
+def test_too_large_image_side_is_refused(client, monkeypatch):
+    import epa.api as api
+    monkeypatch.setattr(api, "MAX_SIDE_PX", 300)
+    assert client.post("/detect", files=_jpg()).status_code == 413     # 640 px wide
+
+
+def test_not_an_image_is_a_400(client):
+    r = client.post("/detect", files={"file": ("a.jpg", b"not an image", "image/jpeg")})
+    assert r.status_code == 400

@@ -35,10 +35,37 @@ app = FastAPI(title="Edge Perception Agent", version="0.1.0",
 detector = OnnxYoloDetector(MODEL_PATH, conf_thres=0.25)
 
 
+MAX_UPLOAD_BYTES = int(os.getenv("EPA_MAX_UPLOAD_MB", "20")) * 1024 * 1024
+MAX_SIDE_PX = int(os.getenv("EPA_MAX_SIDE_PX", "8000"))
+
+
+def _read(file: UploadFile) -> bytes:
+    """The upload, refused above MAX_UPLOAD_BYTES (read one byte more to know)."""
+    data = file.file.read(MAX_UPLOAD_BYTES + 1)
+    if len(data) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail=f"Image larger than {MAX_UPLOAD_BYTES // 2**20} MB")
+    return data
+
+
 def _decode(data: bytes) -> np.ndarray:
-    img = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
+    buf = np.frombuffer(data, np.uint8)
+    if len(buf) == 0:
+        raise HTTPException(status_code=400, detail="Could not decode image")
+    # check the size from the header before decoding the pixels (a small file can declare huge sizes)
+    ok, w, h = False, 0, 0
+    try:
+        info = cv2.imdecode(buf, cv2.IMREAD_REDUCED_GRAYSCALE_8)
+        if info is not None:
+            ok, h, w = True, info.shape[0] * 8, info.shape[1] * 8
+    except cv2.error:
+        pass
+    if ok and max(w, h) > MAX_SIDE_PX + 8:
+        raise HTTPException(status_code=413, detail=f"Image side larger than {MAX_SIDE_PX} px")
+    img = cv2.imdecode(buf, cv2.IMREAD_COLOR)
     if img is None:
         raise HTTPException(status_code=400, detail="Could not decode image")
+    if max(img.shape[:2]) > MAX_SIDE_PX:
+        raise HTTPException(status_code=413, detail=f"Image side larger than {MAX_SIDE_PX} px")
     return img
 
 
@@ -79,22 +106,23 @@ def _put_label(img, text, x1, y1, color, scale):
     cv2.putText(img, text, (x1 + 3, ty - 4), font, scale, (255, 255, 255), 1, cv2.LINE_AA)
 
 
+# The endpoints are plain `def`: FastAPI runs them in its thread pool, so inference never blocks
+# the event loop. The threshold is passed to each call (detector.detect) instead of being set on
+# the shared detector, so concurrent requests with different thresholds cannot mix.
 @app.post("/detect")
-async def detect(file: UploadFile = File(...), conf: float = Query(0.25, ge=0.0, le=1.0)):
-    img = _decode(await file.read())
-    detector.conf_thres = conf
-    dets = detector(img)
+def detect(file: UploadFile = File(...), conf: float = Query(0.25, ge=0.0, le=1.0)):
+    img = _decode(_read(file))
+    dets, timing = detector.detect(img, conf)
     return {"image_size": [img.shape[1], img.shape[0]], "count": len(dets),
-            "workers": _workers(img, dets), "detections": dets, "timing_ms": detector.last_timing}
+            "workers": _workers(img, dets), "detections": dets, "timing_ms": timing}
 
 
 @app.post("/detect/annotated")
-async def detect_annotated(file: UploadFile = File(...),
+def detect_annotated(file: UploadFile = File(...),
                            conf: float = Query(0.3, ge=0.0, le=1.0),
                            view: str = Query("decisions", pattern="^(decisions|boxes)$")):
-    img = _decode(await file.read())
-    detector.conf_thres = conf
-    dets = detector(img)
+    img = _decode(_read(file))
+    dets, _ = detector.detect(img, conf)
     W = img.shape[1]
     scale, thick = max(0.4, min(W / 1400, 0.9)), max(1, round(W / 700))
     if view == "decisions" and SAFETY:
