@@ -140,12 +140,14 @@ The control run's curves are a clean reference: train and validation losses fall
 
 ![training curves, single 100-epoch run](assets/training/site_final_curves.png)
 
-| Ultralytics plots (released model, validation split) | |
+**Ultralytics plots (released model, validation split)**
+
+| Training curves and metrics | Confusion matrix (normalized) |
 |---|---|
 | ![results](assets/training/results.png) | ![confusion matrix](assets/training/confusion_matrix_normalized.png) |
 | ![precision-recall](assets/training/BoxPR_curve.png) | ![F1-confidence](assets/training/BoxF1_curve.png) |
 
-*Drawn by Ultralytics at the end of training, on the **validation** split (all classes mAP50 0.78), which was used to choose the best epoch; the decision tables above use the test split and held-out images instead. The loss curves above are drawn by `scripts/training_report.py` from the `results.csv` that Ultralytics writes after each epoch.*
+*Drawn by Ultralytics at the end of training, on the **validation** split (all classes mAP50 0.78), which was used to choose the best epoch; the decision tables above use the test split and held-out images instead. **Weakest class: `vehicle`** (mAP50 0.306; all other classes 0.697 or more). Of the true vehicles, 51 % are found as `vehicle`, 34 % are missed and 5 % are taken for `machinery`. Vehicles count only for the "too close to a machine" rule (together with `machinery`, mAP50 0.828) and for `--cone-keep-out vehicle`; the hard hat and vest decisions do not use them. The loss curves above are drawn by `scripts/training_report.py` from the `results.csv` that Ultralytics writes after each epoch.*
 
 Per-epoch tables (box, cls and dfl losses, train and validation, and validation metrics): [`docs/training/site11hhrj2v_epochs.md`](docs/training/site11hhrj2v_epochs.md), [`docs/training/site11hh_v2_epochs.md`](docs/training/site11hh_v2_epochs.md), [`docs/training/site_final_epochs.md`](docs/training/site_final_epochs.md). Interactive: `python scripts/training_report.py --run site11hhrj2v site11hh_v2 site_final --tensorboard && tensorboard --logdir runs/tensorboard`.
 
